@@ -136,10 +136,65 @@ fn benchmark_raw_dft(c: &mut Criterion) {
                     });
                 });
             }
+
+            if (log_n, width) == (14, 16) {
+                group.bench_function("split_cpu8_metal8_14x16", |b| {
+                    let input = RowMajorMatrix::new(values.clone(), width);
+                    let expected = cpu_dft.dft_batch(input.clone());
+                    assert_eq!(
+                        split_dft_batch(input, &cpu_dft, &gpu_dft).values,
+                        expected.values,
+                    );
+
+                    b.iter_batched(
+                        || RowMajorMatrix::new(values.clone(), width),
+                        |mat| split_dft_batch(mat, &cpu_dft, &gpu_dft),
+                        criterion::BatchSize::LargeInput,
+                    );
+                });
+            }
         }
     }
 
     group.finish();
+}
+
+fn split_dft_batch(
+    mut mat: RowMajorMatrix<F>,
+    cpu: &Radix2DFTSmallBatch<F>,
+    gpu: &MetalBabyBearDft,
+) -> RowMajorMatrix<F> {
+    let width = mat.width();
+    let half_width = width / 2;
+    let mut left = Vec::with_capacity(mat.values.len() / 2);
+    let mut right = Vec::with_capacity(mat.values.len() / 2);
+    for row in mat.values.chunks_exact(width) {
+        let (cpu_columns, gpu_columns) = row.split_at(half_width);
+        left.extend_from_slice(cpu_columns);
+        right.extend_from_slice(gpu_columns);
+    }
+
+    let left = RowMajorMatrix::new(left, half_width);
+    let mut right = RowMajorMatrix::new(right, half_width);
+    let (left, ()) = rayon::join(
+        || cpu.dft_batch(left),
+        || {
+            gpu.gpu_dft_batch_timed(&mut right)
+                .expect("the GPU half must execute on Metal");
+        },
+    );
+
+    for ((row, cpu_row), gpu_row) in mat
+        .values
+        .chunks_exact_mut(width)
+        .zip(left.values.chunks_exact(half_width))
+        .zip(right.values.chunks_exact(half_width))
+    {
+        let (cpu_columns, gpu_columns) = row.split_at_mut(half_width);
+        cpu_columns.copy_from_slice(cpu_row);
+        gpu_columns.copy_from_slice(gpu_row);
+    }
+    mat
 }
 
 fn benchmark_algebra_dft(c: &mut Criterion) {

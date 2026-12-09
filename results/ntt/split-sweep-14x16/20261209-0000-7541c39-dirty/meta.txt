@@ -1,0 +1,41 @@
+date: 2026-12-09T00:00:37Z
+commit: 7541c39-dirty
+rustc: rustc 1.102.0-nightly (c7d5ba59d 2026-11-20)
+machine: Apple M2 Max (Mac14,5), 64 GiB
+cores: 8 P + 4 E
+macOS: 13.7.8 (22H730)
+power: AC Power
+low power mode: 0
+thermal: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
+load average: { 14.12 9.85 4.29 }
+memory at start: free 49983 MiB, inactive 4811 MiB, swap 0.00M
+samples: 500, warm-up: 3 s, threads: 8 11 12, cooldown: 30 s
+top processes by CPU:
+   %CPU COMM
+   43.1 /Applications/Avast.app/Contents/Backend/services/com.avast.daemon
+    3.8 /System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+    3.7 /sbin/launchd
+    3.4 /System/Library/PrivateFrameworks/TCC.framework/Support/tccd
+    2.2 /usr/libexec/syspolicyd
+    1.6 /usr/libexec/trustd
+    0.5 /Applications/Avast.app/Contents/Backend/utils/com.avast.Antivirus.EndpointSecurity.app/Contents/MacOS/com.avast.Antivirus.EndpointSecurity
+
+[threads=8] start: 00:00:38Z
+  load average: { 14.12 9.85 4.29 }
+  memory: free 49984 MiB, inactive 4811 MiB, swap 0.00M
+  thermal: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
+
+[threads=11] start: 00:01:32Z
+  load average: { 7.27 8.69 4.18 }
+  memory: free 49985 MiB, inactive 4805 MiB, swap 0.00M
+  thermal: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
+
+[threads=12] start: 00:02:28Z
+  load average: { 5.57 8.11 4.25 }
+  memory: free 49910 MiB, inactive 4833 MiB, swap 0.00M
+  thermal: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
+
+end: 00:02:54Z
+load average after: { 3.94 7.47 4.16 }
+memory after: free 49902 MiB, inactive 4838 MiB, swap 0.00M
+thermal after: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
