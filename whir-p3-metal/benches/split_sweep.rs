@@ -1,8 +1,8 @@
 //! Column-split sweep for one BabyBear NTT batch on the CPU and Metal.
 //!
-//! The input is a 2^14 x 16 row-major matrix (seed 0). For each split, Metal
-//! transforms the last `g` columns and the CPU the first `16 - g`. Each round
-//! times, in shuffled order:
+//! The input is a 2^`SPLIT_LOG_HEIGHT` x `SPLIT_WIDTH` row-major matrix
+//! (seed 0). For each split, Metal transforms the last `g` columns and the CPU
+//! the first `width - g`. Each round times, in shuffled order:
 //!
 //! - `full_cpu`, `full_metal`: the whole matrix on one processor.
 //! - `cpu_alone`, `metal_alone`: one prepacked half on its own.
@@ -16,9 +16,19 @@
 //! Metal buffers start on a 16 KiB boundary, which is the zero-copy condition
 //! in `MetalBabyBearDft::try_zero_copy_buffer`.
 //!
-//! Environment: `SPLIT_THREADS` (default 11), `SPLIT_SAMPLES` (200),
-//! `SPLIT_WARMUP_SECS` (3), `SPLIT_OUT` (CSV path for raw samples; a summary is
-//! written next to it with a `.summary.csv` suffix).
+//! `SPLIT_GPU_MODE=primed` runs an untimed Metal transform of the whole
+//! matrix immediately before every timed case that uses Metal, so the GPU is
+//! busy just before the measurement. `bursty` (default) does not.
+//!
+//! Environment:
+//! - `SPLIT_LOG_HEIGHT` (14), `SPLIT_WIDTH` (16)
+//! - `SPLIT_GPU_COLS`: `all` (default: every valid split), `none` (baselines
+//!   only) or a comma list such as `8,16,24`
+//! - `SPLIT_ONLY`: optional comma list of case names to run
+//! - `SPLIT_GPU_MODE`: `bursty` (default) or `primed`
+//! - `SPLIT_THREADS` (11), `SPLIT_SAMPLES` (200), `SPLIT_WARMUP_SECS` (3)
+//! - `SPLIT_OUT`: CSV path for raw samples; a summary is written next to it
+//!   with a `.summary.csv` suffix.
 
 use std::{
     alloc::{Layout, alloc_zeroed, dealloc},
@@ -38,11 +48,8 @@ use whir_p3::gpu_dft::MetalBabyBearDft;
 
 type F = BabyBear;
 
-const LOG_HEIGHT: usize = 14;
-const HEIGHT: usize = 1 << LOG_HEIGHT;
-const WIDTH: usize = 16;
-/// Metal rejects inputs under 256 KiB, so the GPU needs at least 4 columns here.
-const MIN_GPU_COLS: usize = 4;
+/// Metal rejects inputs under 256 KiB (`GPU_MIN_TOTAL_BYTES`).
+const METAL_MIN_BYTES: usize = 256 * 1024;
 const METAL_PAGE: usize = 16 * 1024;
 
 /// A row-major matrix whose storage starts on a 16 KiB boundary.
@@ -55,8 +62,8 @@ struct AlignedMatrix {
 }
 
 impl AlignedMatrix {
-    fn zeroed(width: usize) -> Self {
-        let len = HEIGHT * width;
+    fn zeroed(height: usize, width: usize) -> Self {
+        let len = height * width;
         let bytes = len * size_of::<F>();
         assert_eq!(bytes % METAL_PAGE, 0, "Metal zero-copy needs whole pages");
         let layout = Layout::from_size_align(bytes, METAL_PAGE).unwrap();
@@ -103,10 +110,10 @@ impl Drop for AlignedMatrix {
 }
 
 /// Split the first `cpu_cols` of each row into `cpu`, the rest into `gpu`.
-fn pack(src: &[F], cpu_cols: usize, cpu: &mut [F], gpu: &mut [F]) {
-    let gpu_cols = WIDTH - cpu_cols;
+fn pack(src: &[F], width: usize, cpu_cols: usize, cpu: &mut [F], gpu: &mut [F]) {
+    let gpu_cols = width - cpu_cols;
     for ((row, c), g) in src
-        .chunks_exact(WIDTH)
+        .chunks_exact(width)
         .zip(cpu.chunks_exact_mut(cpu_cols))
         .zip(gpu.chunks_exact_mut(gpu_cols))
     {
@@ -115,10 +122,10 @@ fn pack(src: &[F], cpu_cols: usize, cpu: &mut [F], gpu: &mut [F]) {
     }
 }
 
-fn merge(cpu: &[F], gpu: &[F], cpu_cols: usize, dst: &mut [F]) {
-    let gpu_cols = WIDTH - cpu_cols;
+fn merge(cpu: &[F], gpu: &[F], width: usize, cpu_cols: usize, dst: &mut [F]) {
+    let gpu_cols = width - cpu_cols;
     for ((row, c), g) in dst
-        .chunks_exact_mut(WIDTH)
+        .chunks_exact_mut(width)
         .zip(cpu.chunks_exact(cpu_cols))
         .zip(gpu.chunks_exact(gpu_cols))
     {
@@ -144,50 +151,102 @@ struct Row {
     gpu_cb: Option<f64>,
 }
 
+/// One CPU/Metal split: prepacked inputs and the aligned Metal buffer.
+struct Split {
+    gpu_cols: usize,
+    cpu_half: Vec<F>,
+    gpu_half: Vec<F>,
+    gpu_buf: AlignedMatrix,
+}
+
 struct Bench {
+    height: usize,
+    width: usize,
+    primed: bool,
     pool: ThreadPool,
     cpu: Radix2DFTSmallBatch<F>,
     gpu: MetalBabyBearDft,
     input: Vec<F>,
     expected: Vec<F>,
-    /// Prepacked halves per CPU column count.
-    cpu_halves: Vec<Vec<F>>,
-    gpu_halves: Vec<Vec<F>>,
     full_gpu_buf: AlignedMatrix,
-    gpu_bufs: Vec<AlignedMatrix>,
-    pack_cpu: Vec<F>,
+    /// Untimed Metal work for `primed` mode.
+    primer: Option<AlignedMatrix>,
+    splits: Vec<Split>,
     out: Vec<F>,
 }
 
-impl Bench {
-    /// Run the CPU transform on a pool worker; returns (output, start, end)
-    /// relative to `t0`.
-    fn cpu_on_pool(&self, mat: RowMajorMatrix<F>, t0: Instant) -> (Vec<F>, f64, f64) {
-        let mut result = None;
-        self.pool.in_place_scope(|s| {
-            s.spawn(|_| {
-                let a = t0.elapsed();
-                let out = self.cpu.dft_batch(mat).values;
-                result = Some((out, us(a), us(t0.elapsed())));
-            });
+/// Run the CPU transform on a pool worker; returns (output, start, end)
+/// relative to `t0`.
+fn cpu_on_pool(
+    pool: &ThreadPool,
+    cpu: &Radix2DFTSmallBatch<F>,
+    mat: RowMajorMatrix<F>,
+    t0: Instant,
+) -> (Vec<F>, f64, f64) {
+    let mut result = None;
+    pool.in_place_scope(|s| {
+        s.spawn(|_| {
+            let a = t0.elapsed();
+            let out = cpu.dft_batch(mat).values;
+            result = Some((out, us(a), us(t0.elapsed())));
         });
-        result.unwrap()
+    });
+    result.unwrap()
+}
+
+/// Both halves at once: CPU on the pool, Metal on this thread.
+/// Returns (cpu output, total, (cpu start, end), (gpu start, end, cb)).
+fn concurrent(
+    pool: &ThreadPool,
+    cpu: &Radix2DFTSmallBatch<F>,
+    gpu: &MetalBabyBearDft,
+    buf: &mut AlignedMatrix,
+    mat: RowMajorMatrix<F>,
+) -> (Vec<F>, f64, (f64, f64), (f64, f64, f64)) {
+    let mut cpu_result = None;
+    let mut gpu_result = None;
+    let t0 = Instant::now();
+    pool.in_place_scope(|s| {
+        let cpu_slot = &mut cpu_result;
+        s.spawn(move |_| {
+            let a = t0.elapsed();
+            let out = cpu.dft_batch(mat).values;
+            *cpu_slot = Some((out, us(a), us(t0.elapsed())));
+        });
+        let g0 = t0.elapsed();
+        let cb = buf.metal_dft(gpu);
+        gpu_result = Some((us(g0), us(t0.elapsed()), us(cb)));
+    });
+    let total = us(t0.elapsed());
+    let (out, a, b) = cpu_result.unwrap();
+    (out, total, (a, b), gpu_result.unwrap())
+}
+
+impl Bench {
+    /// In `primed` mode, keep the GPU busy right before a timed Metal case.
+    fn prime(&mut self) {
+        if let Some(p) = self.primer.as_mut() {
+            p.metal_dft(&self.gpu);
+        }
     }
 
-    fn run_case(&mut self, case: &'static str, gpu_cols: usize) -> Row {
-        let cpu_cols = WIDTH - gpu_cols;
+    fn run_case(&mut self, case: &'static str, split: Option<usize>) -> Row {
+        let (w, h) = (self.width, self.height);
+        let gpu_cols = split.map_or(if case == "full_metal" { w } else { 0 }, |i| self.splits[i].gpu_cols);
+        let cpu_cols = w - gpu_cols;
         let mut row = Row { case, gpu_cols, ..Row::default() };
         match case {
             "full_cpu" => {
-                let mat = RowMajorMatrix::new(self.input.clone(), WIDTH);
+                let mat = RowMajorMatrix::new(self.input.clone(), w);
                 let t0 = Instant::now();
-                let (out, a, b) = self.cpu_on_pool(mat, t0);
+                let (out, a, b) = cpu_on_pool(&self.pool, &self.cpu, mat, t0);
                 row.total = us(t0.elapsed());
                 (row.cpu_start, row.cpu_end) = (Some(a), Some(b));
                 assert!(out == self.expected, "full_cpu output mismatch");
             }
             "full_metal" => {
                 self.full_gpu_buf.load(&self.input);
+                self.prime();
                 let t0 = Instant::now();
                 let cb = self.full_gpu_buf.metal_dft(&self.gpu);
                 row.total = us(t0.elapsed());
@@ -195,64 +254,80 @@ impl Bench {
                 assert!(self.full_gpu_buf.values() == self.expected, "full_metal output mismatch");
             }
             "cpu_alone" => {
-                let mat = RowMajorMatrix::new(self.cpu_halves[cpu_cols].clone(), cpu_cols);
+                let s = &self.splits[split.unwrap()];
+                let mat = RowMajorMatrix::new(s.cpu_half.clone(), cpu_cols);
                 let t0 = Instant::now();
-                let (_, a, b) = self.cpu_on_pool(mat, t0);
+                let (_, a, b) = cpu_on_pool(&self.pool, &self.cpu, mat, t0);
                 row.total = us(t0.elapsed());
                 (row.cpu_start, row.cpu_end) = (Some(a), Some(b));
             }
             "metal_alone" => {
-                let buf = &mut self.gpu_bufs[gpu_cols];
-                buf.load(&self.gpu_halves[gpu_cols]);
+                let i = split.unwrap();
+                let s = &mut self.splits[i];
+                s.gpu_buf.load(&s.gpu_half);
+                self.prime();
                 let t0 = Instant::now();
-                let cb = buf.metal_dft(&self.gpu);
+                let cb = self.splits[i].gpu_buf.metal_dft(&self.gpu);
                 row.total = us(t0.elapsed());
                 (row.gpu_start, row.gpu_end, row.gpu_cb) = (Some(0.0), Some(row.total), Some(us(cb)));
             }
             "sequential" => {
-                let mat = RowMajorMatrix::new(self.cpu_halves[cpu_cols].clone(), cpu_cols);
-                self.gpu_bufs[gpu_cols].load(&self.gpu_halves[gpu_cols]);
+                let i = split.unwrap();
+                let s = &mut self.splits[i];
+                let mat = RowMajorMatrix::new(s.cpu_half.clone(), cpu_cols);
+                s.gpu_buf.load(&s.gpu_half);
+                self.prime();
                 let t0 = Instant::now();
-                let (cpu_out, a, b) = self.cpu_on_pool(mat, t0);
+                let (cpu_out, a, b) = cpu_on_pool(&self.pool, &self.cpu, mat, t0);
                 let g0 = us(t0.elapsed());
-                let cb = self.gpu_bufs[gpu_cols].metal_dft(&self.gpu);
+                let cb = self.splits[i].gpu_buf.metal_dft(&self.gpu);
                 row.total = us(t0.elapsed());
                 (row.cpu_start, row.cpu_end) = (Some(a), Some(b));
                 (row.gpu_start, row.gpu_end, row.gpu_cb) = (Some(g0), Some(row.total), Some(us(cb)));
-                self.check(&cpu_out, gpu_cols, "sequential");
+                self.check(&cpu_out, i, "sequential");
             }
             "concurrent" => {
-                let mat = RowMajorMatrix::new(self.cpu_halves[cpu_cols].clone(), cpu_cols);
-                self.gpu_bufs[gpu_cols].load(&self.gpu_halves[gpu_cols]);
-                let (cpu_out, total, cpu_t, gpu_t) = self.concurrent(mat, gpu_cols);
+                let i = split.unwrap();
+                let s = &mut self.splits[i];
+                let mat = RowMajorMatrix::new(s.cpu_half.clone(), cpu_cols);
+                s.gpu_buf.load(&s.gpu_half);
+                self.prime();
+                let s = &mut self.splits[i];
+                let (cpu_out, total, cpu_t, gpu_t) =
+                    concurrent(&self.pool, &self.cpu, &self.gpu, &mut s.gpu_buf, mat);
                 row.total = total;
                 (row.cpu_start, row.cpu_end) = (Some(cpu_t.0), Some(cpu_t.1));
                 (row.gpu_start, row.gpu_end, row.gpu_cb) = (Some(gpu_t.0), Some(gpu_t.1), Some(gpu_t.2));
-                self.check(&cpu_out, gpu_cols, "concurrent");
+                self.check(&cpu_out, i, "concurrent");
             }
             "pack" => {
-                self.pack_cpu.resize(HEIGHT * cpu_cols, F::default());
+                let s = &mut self.splits[split.unwrap()];
+                let mut cpu_dst = vec![F::default(); h * cpu_cols];
                 let t0 = Instant::now();
-                pack(&self.input, cpu_cols, &mut self.pack_cpu, self.gpu_bufs[gpu_cols].values_mut());
+                pack(&self.input, w, cpu_cols, &mut cpu_dst, s.gpu_buf.values_mut());
                 row.total = us(t0.elapsed());
-                assert!(self.pack_cpu == self.cpu_halves[cpu_cols], "pack mismatch");
+                assert!(cpu_dst == s.cpu_half, "pack mismatch");
             }
             "merge" => {
                 // Merge the transformed halves taken from the reference output.
-                let mut cpu_out = vec![F::default(); HEIGHT * cpu_cols];
-                pack(&self.expected, cpu_cols, &mut cpu_out, self.gpu_bufs[gpu_cols].values_mut());
+                let s = &mut self.splits[split.unwrap()];
+                let mut cpu_out = vec![F::default(); h * cpu_cols];
+                pack(&self.expected, w, cpu_cols, &mut cpu_out, s.gpu_buf.values_mut());
                 let t0 = Instant::now();
-                merge(&cpu_out, self.gpu_bufs[gpu_cols].values(), cpu_cols, &mut self.out);
+                merge(&cpu_out, s.gpu_buf.values(), w, cpu_cols, &mut self.out);
                 row.total = us(t0.elapsed());
                 assert!(self.out == self.expected, "merge mismatch");
             }
             "end_to_end" => {
-                let mut cpu_in = vec![F::default(); HEIGHT * cpu_cols];
+                let i = split.unwrap();
+                let mut cpu_in = vec![F::default(); h * cpu_cols];
+                self.prime();
                 let t0 = Instant::now();
-                pack(&self.input, cpu_cols, &mut cpu_in, self.gpu_bufs[gpu_cols].values_mut());
+                let s = &mut self.splits[i];
+                pack(&self.input, w, cpu_cols, &mut cpu_in, s.gpu_buf.values_mut());
                 let mat = RowMajorMatrix::new(cpu_in, cpu_cols);
-                let (cpu_out, _, _, _) = self.concurrent(mat, gpu_cols);
-                merge(&cpu_out, self.gpu_bufs[gpu_cols].values(), cpu_cols, &mut self.out);
+                let (cpu_out, _, _, _) = concurrent(&self.pool, &self.cpu, &self.gpu, &mut s.gpu_buf, mat);
+                merge(&cpu_out, s.gpu_buf.values(), w, cpu_cols, &mut self.out);
                 row.total = us(t0.elapsed());
                 assert!(self.out == self.expected, "end_to_end mismatch");
             }
@@ -261,39 +336,12 @@ impl Bench {
         row
     }
 
-    /// Both halves at once: CPU on the pool, Metal on this thread.
-    /// Returns (cpu output, total, (cpu start, end), (gpu start, end, cb)).
-    fn concurrent(
-        &mut self,
-        mat: RowMajorMatrix<F>,
-        gpu_cols: usize,
-    ) -> (Vec<F>, f64, (f64, f64), (f64, f64, f64)) {
-        let mut cpu_result = None;
-        let mut gpu_result = None;
-        let (pool, cpu, gpu) = (&self.pool, &self.cpu, &self.gpu);
-        let buf = &mut self.gpu_bufs[gpu_cols];
-        let t0 = Instant::now();
-        pool.in_place_scope(|s| {
-            let cpu_slot = &mut cpu_result;
-            s.spawn(move |_| {
-                let a = t0.elapsed();
-                let out = cpu.dft_batch(mat).values;
-                *cpu_slot = Some((out, us(a), us(t0.elapsed())));
-            });
-            let g0 = t0.elapsed();
-            let cb = buf.metal_dft(gpu);
-            gpu_result = Some((us(g0), us(t0.elapsed()), us(cb)));
-        });
-        let total = us(t0.elapsed());
-        let (out, a, b) = cpu_result.unwrap();
-        (out, total, (a, b), gpu_result.unwrap())
-    }
-
     /// Merge a split result outside the timer and compare with the reference.
-    fn check(&mut self, cpu_out: &[F], gpu_cols: usize, case: &str) {
-        let cpu_cols = WIDTH - gpu_cols;
-        merge(cpu_out, self.gpu_bufs[gpu_cols].values(), cpu_cols, &mut self.out);
-        assert!(self.out == self.expected, "{case} g={gpu_cols} output mismatch");
+    fn check(&mut self, cpu_out: &[F], split: usize, case: &str) {
+        let s = &self.splits[split];
+        let cpu_cols = self.width - s.gpu_cols;
+        merge(cpu_out, s.gpu_buf.values(), self.width, cpu_cols, &mut self.out);
+        assert!(self.out == self.expected, "{case} g={} output mismatch", s.gpu_cols);
     }
 }
 
@@ -313,15 +361,51 @@ fn median(v: &mut [f64]) -> f64 {
     }
 }
 
+const SPLIT_CASES: [&str; 7] =
+    ["cpu_alone", "metal_alone", "sequential", "concurrent", "pack", "merge", "end_to_end"];
+
 fn main() {
-    // Criterion-style flags (e.g. `--bench`) are passed by cargo; ignore them.
+    // Cargo passes `--bench`; this harness takes its settings from the environment.
+    let log_height: usize = env_or("SPLIT_LOG_HEIGHT", 14);
+    let width: usize = env_or("SPLIT_WIDTH", 16);
+    let height = 1usize << log_height;
     let threads: usize = env_or("SPLIT_THREADS", 11);
     let samples: usize = env_or("SPLIT_SAMPLES", 200);
     let warmup = Duration::from_secs_f64(env_or("SPLIT_WARMUP_SECS", 3.0));
+    let mode: String = env_or("SPLIT_GPU_MODE", "bursty".to_string());
+    assert!(mode == "bursty" || mode == "primed", "SPLIT_GPU_MODE must be bursty or primed");
     let out_path: PathBuf = env_or(
         "SPLIT_OUT",
-        PathBuf::from(format!("split-sweep-14x16-t{threads}.csv")),
+        PathBuf::from(format!("split-sweep-{log_height}x{width}-{mode}-t{threads}.csv")),
     );
+
+    // Metal needs at least 256 KiB, so a split needs this many GPU columns.
+    let min_gpu_cols = METAL_MIN_BYTES.div_ceil(height * size_of::<F>()).max(1);
+    assert!(
+        height * width * size_of::<F>() >= METAL_MIN_BYTES,
+        "the whole matrix is under Metal's 256 KiB minimum"
+    );
+    let gpu_cols_spec: String = env_or("SPLIT_GPU_COLS", "all".to_string());
+    let gpu_cols: Vec<usize> = match gpu_cols_spec.as_str() {
+        "all" => (min_gpu_cols..width).collect(),
+        "none" => Vec::new(),
+        list => list
+            .split(',')
+            .map(|s| s.trim().parse().expect("SPLIT_GPU_COLS must be all, none or a comma list"))
+            .collect(),
+    };
+    for &g in &gpu_cols {
+        assert!(
+            g >= min_gpu_cols && g < width,
+            "split g={g} invalid: Metal needs {min_gpu_cols}..{} columns at this height",
+            width - 1
+        );
+    }
+    let only: Option<Vec<String>> = std::env::var("SPLIT_ONLY")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split(',').map(|c| c.trim().to_string()).collect());
+    let wanted = |case: &str| only.as_ref().is_none_or(|o| o.iter().any(|c| c == case));
 
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -330,64 +414,61 @@ fn main() {
         .unwrap();
 
     let mut rng = SmallRng::seed_from_u64(0);
-    let input: Vec<F> = (0..HEIGHT * WIDTH).map(|_| rng.random()).collect();
-    let cpu = Radix2DFTSmallBatch::<F>::new(HEIGHT);
-    let gpu = MetalBabyBearDft::new(HEIGHT);
-    let expected = pool.install(|| cpu.dft_batch(RowMajorMatrix::new(input.clone(), WIDTH)).values);
+    let input: Vec<F> = (0..height * width).map(|_| rng.random()).collect();
+    let cpu = Radix2DFTSmallBatch::<F>::new(height);
+    let gpu = MetalBabyBearDft::new(height);
+    let expected = pool.install(|| cpu.dft_batch(RowMajorMatrix::new(input.clone(), width)).values);
 
-    let mut cpu_halves = vec![Vec::new(); WIDTH + 1];
-    let mut gpu_halves = vec![Vec::new(); WIDTH + 1];
-    let mut gpu_bufs: Vec<AlignedMatrix> = Vec::new();
-    for g in 0..=WIDTH {
-        // Index by width; unused widths get a one-column placeholder.
-        gpu_bufs.push(AlignedMatrix::zeroed(g.max(MIN_GPU_COLS)));
-    }
-    for g in MIN_GPU_COLS..WIDTH {
-        let c = WIDTH - g;
-        let mut ch = vec![F::default(); HEIGHT * c];
-        let mut gh = vec![F::default(); HEIGHT * g];
-        for ((row, cr), gr) in input
-            .chunks_exact(WIDTH)
-            .zip(ch.chunks_exact_mut(c))
-            .zip(gh.chunks_exact_mut(g))
-        {
-            cr.copy_from_slice(&row[..c]);
-            gr.copy_from_slice(&row[c..]);
-        }
-        cpu_halves[c] = ch;
-        gpu_halves[g] = gh;
-    }
+    let splits = gpu_cols
+        .iter()
+        .map(|&g| {
+            let c = width - g;
+            let mut cpu_half = vec![F::default(); height * c];
+            let mut gpu_half = vec![F::default(); height * g];
+            pack(&input, width, c, &mut cpu_half, &mut gpu_half);
+            Split { gpu_cols: g, cpu_half, gpu_half, gpu_buf: AlignedMatrix::zeroed(height, g) }
+        })
+        .collect();
 
     let mut bench = Bench {
+        height,
+        width,
+        primed: mode == "primed",
         pool,
         cpu,
         gpu,
         expected,
-        cpu_halves,
-        gpu_halves,
-        full_gpu_buf: AlignedMatrix::zeroed(WIDTH),
-        gpu_bufs,
-        pack_cpu: Vec::new(),
-        out: vec![F::default(); HEIGHT * WIDTH],
+        full_gpu_buf: AlignedMatrix::zeroed(height, width),
+        primer: (mode == "primed").then(|| AlignedMatrix::zeroed(height, width)),
+        splits,
+        out: vec![F::default(); height * width],
         input,
     };
+    debug_assert_eq!(bench.primed, bench.primer.is_some());
 
-    const SPLIT_CASES: [&str; 7] =
-        ["cpu_alone", "metal_alone", "sequential", "concurrent", "pack", "merge", "end_to_end"];
-    let mut cases: Vec<(&'static str, usize)> = vec![("full_cpu", 0), ("full_metal", WIDTH)];
-    for g in MIN_GPU_COLS..WIDTH {
-        for c in SPLIT_CASES {
-            cases.push((c, g));
+    let mut cases: Vec<(&'static str, Option<usize>)> = Vec::new();
+    for c in ["full_cpu", "full_metal"] {
+        if wanted(c) {
+            cases.push((c, None));
         }
     }
+    for i in 0..bench.splits.len() {
+        for c in SPLIT_CASES {
+            if wanted(c) {
+                cases.push((c, Some(i)));
+            }
+        }
+    }
+    assert!(!cases.is_empty(), "no cases selected");
 
     eprintln!(
-        "split sweep: {HEIGHT}x{WIDTH}, threads={threads}, samples={samples}, warmup={warmup:?}, {} cases/round",
+        "split sweep: {height}x{width} (2^{log_height}), mode={mode}, threads={threads}, samples={samples}, \
+warmup={warmup:?}, splits={gpu_cols:?}, {} cases/round",
         cases.len()
     );
 
     let mut order_rng = SmallRng::seed_from_u64(42);
-    let mut shuffle = |v: &mut Vec<(&'static str, usize)>| {
+    let mut shuffle = |v: &mut Vec<(&'static str, Option<usize>)>| {
         for i in (1..v.len()).rev() {
             let j = order_rng.random_range(0..=i);
             v.swap(i, j);
@@ -399,8 +480,8 @@ fn main() {
     let mut warm_rounds = 0;
     while start.elapsed() < warmup || warm_rounds == 0 {
         shuffle(&mut cases);
-        for &(c, g) in &cases {
-            bench.run_case(c, g);
+        for &(c, s) in &cases {
+            bench.run_case(c, s);
         }
         warm_rounds += 1;
     }
@@ -410,8 +491,8 @@ fn main() {
     let run_start = Instant::now();
     for s in 0..samples {
         shuffle(&mut cases);
-        for &(c, g) in &cases {
-            rows.push((s, bench.run_case(c, g)));
+        for &(c, i) in &cases {
+            rows.push((s, bench.run_case(c, i)));
         }
     }
     eprintln!("measured {} rows in {:?}; all outputs matched", rows.len(), run_start.elapsed());
@@ -419,15 +500,16 @@ fn main() {
     // Raw samples.
     let opt = |v: Option<f64>| v.map_or(String::new(), |x| format!("{x:.3}"));
     let mut csv = String::from(
-        "threads,sample,case,gpu_cols,cpu_cols,total_us,cpu_start_us,cpu_end_us,gpu_start_us,gpu_end_us,gpu_cb_us\n",
+        "log_height,width,gpu_mode,threads,sample,case,gpu_cols,cpu_cols,total_us,\
+cpu_start_us,cpu_end_us,gpu_start_us,gpu_end_us,gpu_cb_us\n",
     );
     for (s, r) in &rows {
-        let cpu_cols = if r.case == "full_cpu" { WIDTH } else { WIDTH - r.gpu_cols };
         writeln!(
             csv,
-            "{threads},{s},{},{},{cpu_cols},{:.3},{},{},{},{},{}",
+            "{log_height},{width},{mode},{threads},{s},{},{},{},{:.3},{},{},{},{},{}",
             r.case,
             r.gpu_cols,
+            width - r.gpu_cols,
             r.total,
             opt(r.cpu_start),
             opt(r.cpu_end),
@@ -457,21 +539,27 @@ fn main() {
     let gpu_cb = |r: &Row| r.gpu_cb;
 
     let full_cpu = med("full_cpu", 0, &total);
-    let full_metal = med("full_metal", WIDTH, &total);
-    let full_metal_cb = med("full_metal", WIDTH, &gpu_cb);
+    let full_metal = med("full_metal", width, &total);
+    let full_metal_cb = med("full_metal", width, &gpu_cb);
     let best = full_cpu.min(full_metal);
 
     let mut summary = String::from(
-        "threads,gpu_cols,cpu_cols,full_cpu,full_metal,full_metal_cb,cpu_alone,cpu_alone_work,metal_alone,metal_alone_cb,\
-ideal_max,sequential,concurrent,conc_cpu_work,conc_gpu_call,conc_gpu_cb,pack,merge,end_to_end,\
-headroom_vs_best,cpu_slowdown,gpu_call_slowdown,gpu_cb_slowdown\n",
+        "log_height,width,gpu_mode,threads,gpu_cols,cpu_cols,full_cpu,full_metal,full_metal_cb,\
+cpu_alone,cpu_alone_work,metal_alone,metal_alone_cb,ideal_max,sequential,concurrent,conc_cpu_work,\
+conc_gpu_call,conc_gpu_cb,pack,merge,end_to_end,headroom_vs_best,cpu_slowdown,gpu_call_slowdown,gpu_cb_slowdown\n",
     );
+    let prefix = format!("{log_height},{width},{mode},{threads}");
     eprintln!("\nmedians (µs); full_cpu={full_cpu:.1} full_metal={full_metal:.1} (cb {full_metal_cb:.1})");
-    eprintln!(
-        "{:>3} {:>9} {:>9} {:>9} {:>9} {:>9} {:>7} {:>7} {:>9} {:>9} {:>8} {:>8}",
-        "g", "cpu_alone", "mtl_alone", "ideal", "seq", "conc", "pack", "merge", "e2e", "headroom", "cpu_x", "gpucb_x"
-    );
-    for g in MIN_GPU_COLS..WIDTH {
+    if bench.splits.is_empty() {
+        writeln!(summary, "{prefix},,,{full_cpu:.3},{full_metal:.3},{full_metal_cb:.3}{}", ",".repeat(19)).unwrap();
+    } else {
+        eprintln!(
+            "{:>4} {:>10} {:>10} {:>10} {:>10} {:>10} {:>9} {:>9} {:>10} {:>10} {:>6} {:>7}",
+            "g", "cpu_alone", "mtl_alone", "ideal", "seq", "conc", "pack", "merge", "e2e", "headroom", "cpu_x", "gpucb_x"
+        );
+    }
+    for s in &bench.splits {
+        let g = s.gpu_cols;
         let cpu_alone = med("cpu_alone", g, &total);
         let cpu_alone_work = med("cpu_alone", g, &cpu_dur);
         let metal_alone = med("metal_alone", g, &total);
@@ -491,14 +579,14 @@ headroom_vs_best,cpu_slowdown,gpu_call_slowdown,gpu_cb_slowdown\n",
         let cb_x = conc_gpu_cb / metal_alone_cb;
         writeln!(
             summary,
-            "{threads},{g},{},{full_cpu:.3},{full_metal:.3},{full_metal_cb:.3},{cpu_alone:.3},{cpu_alone_work:.3},\
+            "{prefix},{g},{},{full_cpu:.3},{full_metal:.3},{full_metal_cb:.3},{cpu_alone:.3},{cpu_alone_work:.3},\
 {metal_alone:.3},{metal_alone_cb:.3},{ideal:.3},{seq:.3},{conc:.3},{conc_cpu:.3},{conc_gpu_call:.3},{conc_gpu_cb:.3},\
 {pk:.3},{mg:.3},{e2e:.3},{headroom:.3},{cpu_x:.4},{call_x:.4},{cb_x:.4}",
-            WIDTH - g
+            width - g
         )
         .unwrap();
         eprintln!(
-            "{g:>3} {cpu_alone:>9.1} {metal_alone:>9.1} {ideal:>9.1} {seq:>9.1} {conc:>9.1} {pk:>7.1} {mg:>7.1} {e2e:>9.1} {headroom:>9.1} {cpu_x:>8.2} {cb_x:>8.2}"
+            "{g:>4} {cpu_alone:>10.1} {metal_alone:>10.1} {ideal:>10.1} {seq:>10.1} {conc:>10.1} {pk:>9.1} {mg:>9.1} {e2e:>10.1} {headroom:>10.1} {cpu_x:>6.2} {cb_x:>7.2}"
         );
     }
     let summary_path = out_path.with_extension("summary.csv");

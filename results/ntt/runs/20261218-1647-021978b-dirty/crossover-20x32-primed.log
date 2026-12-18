@@ -1,0 +1,8 @@
+split sweep: 1048576x32 (2^20), mode=primed, threads=8, samples=15, warmup=2s, splits=[], 2 cases/round
+warm-up: 27 rounds in 2.060183375s
+measured 30 rows in 1.105478459s; all outputs matched
+
+medians (µs); full_cpu=15009.8 full_metal=15709.9 (cb 14113.6)
+
+raw: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/crossover-20x32-primed.csv
+summary: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/crossover-20x32-primed.summary.csv

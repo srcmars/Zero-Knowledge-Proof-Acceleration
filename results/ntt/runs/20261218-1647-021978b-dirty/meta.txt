@@ -1,0 +1,112 @@
+date: 2026-12-18T16:47:20Z
+commit: 021978b-dirty
+suites: crossover whir-split commit
+rustc: rustc 1.102.0-nightly (c7d5ba59d 2026-11-20)
+machine: Apple M2 Max (Mac14,5), 64 GiB
+cores: 8 P + 4 E
+macOS: 27.2.1 (26B131)
+uptime: 16:47  up 2 mins, 2 users, load averages: 59.95 36.28 15.36
+power: AC Power -InternalBattery-0 (id=23527523) 99%; finishing charge; 0:00 remaining present: true 
+low power mode: 0
+thermal: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 
+load average: { 59.95 36.28 15.36 }
+memory at start: free 41803 MiB, inactive 8023 MiB, swap 0.00M
+threads: 8, warm-up: 2 s, cooldown: 10 s, gpu frequency log: 1
+top processes by CPU:
+   %CPU COMM
+   99.0 /System/Library/PrivateFrameworks/VoiceShortcuts.framework/Versions/A/Support/siriactionsd
+   34.7 /Applications/Avast.app/Contents/Backend/services/com.avast.daemon
+   33.0 /System/Library/PrivateFrameworks/MobileAccessoryUpdater.framework/Support/accessoryupdaterd
+   32.9 /usr/libexec/trustd
+   20.6 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared
+    3.4 /Applications/Avast.app/Contents/Backend/utils/com.avast.Antivirus.EndpointSecurity.app/Contents/MacOS/com.avast.Antivirus.EndpointSecurity
+    2.6 /System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd
+
+[crossover-14x8-bursty] start 16:47:27Z, load { 55.54 35.76 15.30 }, free 41584 MiB, inactive 8147 MiB, swap 0.00M
+
+[crossover-14x16-bursty] start 16:47:40Z, load { 43.68 34.11 15.07 }, free 41509 MiB, inactive 8403 MiB, swap 0.00M
+
+[crossover-14x32-bursty] start 16:47:52Z, load { 37.59 33.12 14.94 }, free 41557 MiB, inactive 8396 MiB, swap 0.00M
+
+[crossover-14x128-bursty] start 16:48:05Z, load { 30.55 31.79 14.78 }, free 42086 MiB, inactive 7727 MiB, swap 0.00M
+
+[crossover-16x8-bursty] start 16:48:17Z, load { 26.46 30.87 14.65 }, free 42255 MiB, inactive 7516 MiB, swap 0.00M
+
+[crossover-16x16-bursty] start 16:48:30Z, load { 21.30 29.52 14.46 }, free 42234 MiB, inactive 7512 MiB, swap 0.00M
+
+[crossover-16x32-bursty] start 16:48:42Z, load { 18.18 28.58 14.30 }, free 42484 MiB, inactive 7362 MiB, swap 0.00M
+
+[crossover-16x128-bursty] start 16:48:55Z, load { 16.14 27.80 14.19 }, free 42488 MiB, inactive 7362 MiB, swap 0.00M
+
+[crossover-18x8-bursty] start 16:49:08Z, load { 12.85 26.51 13.96 }, free 42517 MiB, inactive 7361 MiB, swap 0.00M
+
+[crossover-18x16-bursty] start 16:49:20Z, load { 10.60 25.34 13.77 }, free 42528 MiB, inactive 7362 MiB, swap 0.00M
+
+[crossover-18x32-bursty] start 16:49:33Z, load { 9.05 24.52 13.61 }, free 42528 MiB, inactive 7362 MiB, swap 0.00M
+
+[crossover-18x128-bursty] start 16:49:45Z, load { 7.81 23.74 13.46 }, free 42526 MiB, inactive 7362 MiB, swap 0.00M
+
+[crossover-20x8-bursty] start 16:49:58Z, load { 6.45 22.66 13.25 }, free 42545 MiB, inactive 7356 MiB, swap 0.00M
+
+[crossover-20x16-bursty] start 16:50:11Z, load { 5.95 21.76 13.10 }, free 42496 MiB, inactive 7355 MiB, swap 0.00M
+
+[crossover-20x32-bursty] start 16:50:24Z, load { 5.18 21.08 12.96 }, free 42412 MiB, inactive 7358 MiB, swap 0.00M
+
+[crossover-20x128-bursty] start 16:50:37Z, load { 4.66 20.18 12.78 }, free 42408 MiB, inactive 7350 MiB, swap 0.00M
+
+[crossover-14x8-primed] start 16:50:52Z, load { 4.39 19.36 12.62 }, free 42399 MiB, inactive 7361 MiB, swap 0.00M
+
+[crossover-14x16-primed] start 16:51:04Z, load { 3.87 18.76 12.48 }, free 42368 MiB, inactive 7351 MiB, swap 0.00M
+
+[crossover-14x32-primed] start 16:51:17Z, load { 3.35 18.16 12.34 }, free 42297 MiB, inactive 7378 MiB, swap 0.00M
+
+[crossover-14x128-primed] start 16:51:29Z, load { 3.27 17.41 12.18 }, free 42233 MiB, inactive 7408 MiB, swap 0.00M
+
+[crossover-16x8-primed] start 16:51:42Z, load { 3.08 16.91 12.06 }, free 42240 MiB, inactive 7402 MiB, swap 0.00M
+
+[crossover-16x16-primed] start 16:51:55Z, load { 2.97 16.21 11.89 }, free 42237 MiB, inactive 7391 MiB, swap 0.00M
+
+[crossover-16x32-primed] start 16:52:07Z, load { 2.82 15.74 11.77 }, free 42238 MiB, inactive 7439 MiB, swap 0.00M
+
+[crossover-16x128-primed] start 16:52:20Z, load { 2.48 15.03 11.59 }, free 42245 MiB, inactive 7436 MiB, swap 0.00M
+
+[crossover-18x8-primed] start 16:52:33Z, load { 2.42 14.60 11.48 }, free 42218 MiB, inactive 7436 MiB, swap 0.00M
+
+[crossover-18x16-primed] start 16:52:46Z, load { 2.18 13.95 11.30 }, free 42170 MiB, inactive 7420 MiB, swap 0.00M
+
+[crossover-18x32-primed] start 16:52:58Z, load { 2.08 13.54 11.19 }, free 42114 MiB, inactive 7445 MiB, swap 0.00M
+
+[crossover-18x128-primed] start 16:53:11Z, load { 2.61 13.10 11.07 }, free 41330 MiB, inactive 7792 MiB, swap 0.00M
+
+[crossover-20x8-primed] start 16:53:24Z, load { 2.83 12.64 10.94 }, free 41249 MiB, inactive 7822 MiB, swap 0.00M
+
+[crossover-20x16-primed] start 16:53:37Z, load { 2.94 12.34 10.85 }, free 39179 MiB, inactive 8700 MiB, swap 0.00M
+
+[crossover-20x32-primed] start 16:53:50Z, load { 4.23 12.15 10.81 }, free 38252 MiB, inactive 9053 MiB, swap 0.00M
+
+[crossover-20x128-primed] start 16:54:03Z, load { 3.96 11.83 10.71 }, free 38038 MiB, inactive 9017 MiB, swap 0.00M
+
+[split-16x32-bursty] start 16:54:19Z, load { 3.91 11.31 10.55 }, free 35220 MiB, inactive 9985 MiB, swap 0.00M
+
+[split-18x32-bursty] start 16:54:37Z, load { 4.04 10.98 10.45 }, free 37089 MiB, inactive 10066 MiB, swap 0.00M
+
+[split-20x32-bursty] start 16:54:54Z, load { 4.03 10.54 10.30 }, free 37167 MiB, inactive 10328 MiB, swap 0.00M
+
+[split-18x128-bursty] start 16:55:14Z, load { 3.87 10.08 10.14 }, free 36819 MiB, inactive 10398 MiB, swap 0.00M
+
+[split-16x32-primed] start 16:55:34Z, load { 3.53 9.70 10.00 }, free 37009 MiB, inactive 10092 MiB, swap 0.00M
+
+[split-18x32-primed] start 16:55:53Z, load { 3.71 9.35 9.87 }, free 35724 MiB, inactive 10867 MiB, swap 0.00M
+
+[split-20x32-primed] start 16:56:12Z, load { 3.57 8.95 9.71 }, free 35759 MiB, inactive 10899 MiB, swap 0.00M
+
+[split-18x128-primed] start 16:56:35Z, load { 3.50 8.51 9.54 }, free 35941 MiB, inactive 10887 MiB, swap 0.00M
+
+[commit-bursty] start 16:56:57Z, load { 3.15 8.12 9.37 }, free 35945 MiB, inactive 10886 MiB, swap 0.00M
+
+[commit-primed] start 16:57:23Z, load { 3.48 7.82 9.22 }, free 35891 MiB, inactive 10951 MiB, swap 0.00M
+
+end: 2026-12-18T16:57:40Z
+load average after: { 4.05 7.68 9.14 }
+memory after: free 35919 MiB, inactive 10982 MiB, swap 0.00M
+thermal after: Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded 

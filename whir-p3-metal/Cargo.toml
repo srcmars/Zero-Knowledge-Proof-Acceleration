@@ -152,3 +152,8 @@ required-features = ["parallel"]
 name = "split_sweep"
 harness = false
 required-features = ["gpu-metal", "parallel"]
+
+[[bench]]
+name = "whir_commit"
+harness = false
+required-features = ["gpu-metal", "parallel"]
