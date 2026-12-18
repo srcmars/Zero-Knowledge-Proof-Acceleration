@@ -1,0 +1,15 @@
+
+WHIR commit: num_vars=18 fold=5 rate=1 -> 16384 x 32, mode=primed, threads=8, samples=15
+medians (µs): transpose+pad 70.2, dft 277.0, commit 1817.2 | cpu_total 2122.2 | metal_fused 2303.3 (0.92x); all roots matched
+
+WHIR commit: num_vars=20 fold=5 rate=1 -> 65536 x 32, mode=primed, threads=8, samples=15
+medians (µs): transpose+pad 708.4, dft 926.9, commit 7011.0 | cpu_total 8555.9 | metal_fused 4007.8 (2.13x); all roots matched
+
+WHIR commit: num_vars=22 fold=5 rate=1 -> 262144 x 32, mode=primed, threads=8, samples=15
+medians (µs): transpose+pad 3122.1, dft 3405.4, commit 27425.8 | cpu_total 34549.6 | metal_fused 10724.1 (3.22x); all roots matched
+
+WHIR commit: num_vars=24 fold=5 rate=1 -> 1048576 x 32, mode=primed, threads=8, samples=15
+medians (µs): transpose+pad 12720.0, dft 15808.6, commit 109278.5 | cpu_total 139225.3 | metal_fused 42895.2 (3.25x); all roots matched
+
+raw: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/commit-primed.csv
+summary: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/commit-primed.summary.csv

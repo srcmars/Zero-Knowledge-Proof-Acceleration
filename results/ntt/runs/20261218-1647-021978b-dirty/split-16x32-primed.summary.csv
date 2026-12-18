@@ -1,0 +1,4 @@
+log_height,width,gpu_mode,threads,gpu_cols,cpu_cols,full_cpu,full_metal,full_metal_cb,cpu_alone,cpu_alone_work,metal_alone,metal_alone_cb,ideal_max,sequential,concurrent,conc_cpu_work,conc_gpu_call,conc_gpu_cb,pack,merge,end_to_end,headroom_vs_best,cpu_slowdown,gpu_call_slowdown,gpu_cb_slowdown
+16,32,primed,8,8,24,965.000,689.645,413.833,816.500,796.562,331.917,104.750,816.500,1556.250,873.980,849.042,354.521,104.792,377.792,374.480,1645.521,-184.334,1.0659,1.0681,1.0004
+16,32,primed,8,16,16,965.000,689.645,413.833,558.438,539.542,460.062,213.000,558.438,1032.625,627.729,599.333,484.979,212.750,273.105,267.730,1214.292,61.916,1.1108,1.0542,0.9988
+16,32,primed,8,24,8,965.000,689.645,413.833,375.312,354.833,579.604,313.604,579.604,954.875,606.708,358.355,603.000,313.438,393.270,374.229,1405.396,82.938,1.0099,1.0404,0.9995

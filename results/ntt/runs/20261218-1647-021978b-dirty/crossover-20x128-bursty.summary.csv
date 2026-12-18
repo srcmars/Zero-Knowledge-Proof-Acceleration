@@ -1,0 +1,2 @@
+log_height,width,gpu_mode,threads,gpu_cols,cpu_cols,full_cpu,full_metal,full_metal_cb,cpu_alone,cpu_alone_work,metal_alone,metal_alone_cb,ideal_max,sequential,concurrent,conc_cpu_work,conc_gpu_call,conc_gpu_cb,pack,merge,end_to_end,headroom_vs_best,cpu_slowdown,gpu_call_slowdown,gpu_cb_slowdown
+20,128,bursty,8,,,60714.854,76356.937,69725.312,,,,,,,,,,,,,,,,,,,

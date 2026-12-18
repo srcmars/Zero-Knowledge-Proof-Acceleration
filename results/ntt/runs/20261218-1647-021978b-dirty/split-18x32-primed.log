@@ -1,0 +1,12 @@
+split sweep: 262144x32 (2^18), mode=primed, threads=8, samples=40, warmup=2s, splits=[8, 16, 24], 23 cases/round
+warm-up: 13 rounds in 2.106653334s
+measured 920 rows in 6.473451542s; all outputs matched
+
+medians (µs); full_cpu=3424.6 full_metal=3009.6 (cb 2303.3)
+   g  cpu_alone  mtl_alone      ideal        seq       conc      pack     merge        e2e   headroom  cpu_x gpucb_x
+   8     2551.2     1185.0     2551.2     3772.1     2587.2    1479.6    1472.6     5635.2      422.4   1.02    0.99
+  16     1701.3     1808.7     1808.7     3545.8     1880.7    1072.8    1073.9     4096.2     1129.0   1.07    1.01
+  24     1078.8     2262.6     2262.6     3319.0     2310.1    1553.8    1476.3     5427.0      699.6   1.05    1.00
+
+raw: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/split-18x32-primed.csv
+summary: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/split-18x32-primed.summary.csv

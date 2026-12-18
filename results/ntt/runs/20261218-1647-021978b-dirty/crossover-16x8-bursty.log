@@ -1,0 +1,8 @@
+split sweep: 65536x8 (2^16), mode=bursty, threads=8, samples=300, warmup=2s, splits=[], 2 cases/round
+warm-up: 1380 rounds in 2.001403125s
+measured 600 rows in 424.8345ms; all outputs matched
+
+medians (µs); full_cpu=365.7 full_metal=755.9 (cb 142.9)
+
+raw: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/crossover-16x8-bursty.csv
+summary: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/crossover-16x8-bursty.summary.csv

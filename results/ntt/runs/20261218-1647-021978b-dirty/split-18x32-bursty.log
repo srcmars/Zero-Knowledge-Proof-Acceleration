@@ -1,0 +1,12 @@
+split sweep: 262144x32 (2^18), mode=bursty, threads=8, samples=40, warmup=2s, splits=[8, 16, 24], 23 cases/round
+warm-up: 16 rounds in 2.050768166s
+measured 920 rows in 5.057355s; all outputs matched
+
+medians (µs); full_cpu=3415.5 full_metal=3903.9 (cb 3196.8)
+   g  cpu_alone  mtl_alone      ideal        seq       conc      pack     merge        e2e   headroom  cpu_x gpucb_x
+   8     2524.1     1432.0     2524.1     4039.3     2558.6    1477.9    1474.2     5586.0      857.0   1.01    0.99
+  16     1710.5     2199.0     2199.0     4011.8     2141.7    1070.9    1073.0     4417.7     1273.8   1.03    0.89
+  24     1060.9     3009.6     3009.6     3956.7     2885.0    1553.3    1473.2     5859.3      530.5   1.04    0.96
+
+raw: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/split-18x32-bursty.csv
+summary: /Users/rishidevarakonda/Documents/Warwick/Year4/4YP/4YPCode/results/ntt/runs/20261218-1647-021978b-dirty/split-18x32-bursty.summary.csv
