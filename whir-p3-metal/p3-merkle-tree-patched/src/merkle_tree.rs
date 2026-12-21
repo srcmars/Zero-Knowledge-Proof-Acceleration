@@ -292,6 +292,12 @@ impl<F: Clone + Send + Sync, W: Clone, M: Matrix<F>, const N: usize, const DIGES
         self.digest_layers.last().unwrap()[0].into()
     }
 
+    /// All digest layers: index 0 holds the leaf digests, the last the root.
+    #[must_use]
+    pub fn digest_layers(&self) -> &[Vec<[W; DIGEST_ELEMS]>] {
+        &self.digest_layers
+    }
+
     /// Return the Merkle cap at the specified height from the root.
     ///
     /// A cap height of 0 returns just the root (1 element).

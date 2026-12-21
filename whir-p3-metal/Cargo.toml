@@ -152,3 +152,8 @@ required-features = ["gpu-metal", "parallel"]
 name = "whir_commit"
 harness = false
 required-features = ["gpu-metal", "parallel"]
+
+[[bench]]
+name = "merkle_split"
+harness = false
+required-features = ["gpu-metal", "parallel"]

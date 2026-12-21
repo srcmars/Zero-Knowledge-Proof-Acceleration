@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarise a run_benchmarks.sh results folder as Markdown tables.
 
-Usage: python3 analyze_results.py <results folder>
+Usage: python3 analyse_results.py <results folder>
 
 Writes analysis.md into the folder and prints it. Uses only the standard
 library. Times are medians in microseconds unless marked ms.
@@ -184,6 +184,43 @@ def powermetrics_section(d):
     return "\n".join(lines)
 
 
+def merkle_section(d):
+    rows = []
+    for p in sorted(d.glob("merkle-*.summary.csv")):
+        rows += read_csv(p)
+    rows = [r for r in rows if r["cpu_share"]]
+    if not rows:
+        return None
+    lines = ["## CPU/Metal row splits of one Merkle tree", "",
+             "The CPU hashes the first rows (its share), Metal the rest, from the same buffer. "
+             "Headroom is the best single processor minus both sides at once, before joining "
+             "their layers. Net is the best single processor minus the whole split, join included "
+             "(positive means the split wins). Slowdowns are each side's time while both run "
+             "divided by its time alone.", ""]
+    body = []
+    key = lambda r: (int(r["width"]), int(r["log_height"]), r["gpu_mode"], int(r["threads"]),
+                     int(r["cpu_share"].split("/")[1]))
+    for r in sorted(rows, key=key):
+        best = min(num(r["full_cpu"]), num(r["full_metal"]))
+        head, net = num(r["headroom_vs_best"]), num(r["net_vs_best"])
+        ms = lambda x: fmt(num(x) / 1000, 2)
+        body.append([
+            f"2^{r['log_height']} x {r['width']}", r["gpu_mode"], r["threads"], r["cpu_share"],
+            ms(r["full_cpu"]), ms(r["full_metal"]), ms(r["ideal_max"]), ms(r["concurrent"]),
+            ms(r["merge"]), ms(r["end_to_end"]), fmt(head / 1000, 2), fmt(100 * head / best, 1) + "%",
+            fmt(net / 1000, 2), fmt(100 * net / best, 1) + "%",
+            fmt(num(r["cpu_slowdown"]), 2), fmt(num(r["gpu_slowdown"]), 2),
+        ])
+    lines.append(table(["Shape", "GPU mode", "Threads", "CPU share", "All-CPU ms", "All-Metal ms",
+                        "Ideal ms", "Concurrent ms", "Join ms", "Split total ms", "Headroom ms",
+                        "Headroom %", "Net ms", "Net %", "CPU slowdown", "GPU slowdown"], body))
+    heads = sum(1 for r in rows if num(r["headroom_vs_best"]) > 0)
+    nets = sum(1 for r in rows if num(r["net_vs_best"]) > 0)
+    lines += ["", f"Splits with positive headroom: {heads} of {len(rows)}; "
+                  f"faster than the best single processor including the join: {nets} of {len(rows)}."]
+    return "\n".join(lines)
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -194,7 +231,7 @@ def main():
     if meta.exists():
         head = meta.read_text().split("top processes")[0].strip()
         parts += ["```", head, "```", ""]
-    for section in (crossover_section, split_section, commit_section, powermetrics_section):
+    for section in (crossover_section, split_section, commit_section, merkle_section, powermetrics_section):
         s = section(d)
         if s:
             parts += [s, ""]
