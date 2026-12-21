@@ -10,7 +10,10 @@
 #               (first commitment) and 2^18 x 128 (later rounds), both modes.
 #   commit      WHIR first-commitment path: CPU transpose/NTT/Merkle stages
 #               against Metal's fused path, num_vars 18-24, both modes.
-#   all         crossover, whir-split and commit.
+#   merkle      CPU/Metal row splits of one Merkle tree (CPU share 1/2-1/32):
+#               2^16, 2^18, 2^20 x 32 and 2^18 x 128, both modes, plus 2^18 x 32
+#               with 12 CPU threads. Checks roots and openings.
+#   all         crossover, whir-split, commit and merkle.
 #   trace       Loop one concurrent split for an Instruments trace (run alone).
 #
 # Options:
@@ -22,7 +25,7 @@
 #      ALLOW_DIRTY=1 to run with uncommitted changes (results marked dirty).
 #
 # Results go to ../results/ntt/runs/<date>-<commit>[-dirty]/. Summarise them
-# with: python3 analyze_results.py <that folder>
+# with: python3 analyse_results.py <that folder>
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -36,14 +39,14 @@ for arg in "$@"; do
     case "$arg" in
         --gpu-freq) GPU_FREQ=1 ;;
         --quick) QUICK=1 ;;
-        crossover|whir-split|commit|trace) SUITES+=("$arg") ;;
-        all) SUITES+=(crossover whir-split commit) ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        crossover|whir-split|commit|merkle|trace) SUITES+=("$arg") ;;
+        all) SUITES+=(crossover whir-split commit merkle) ;;
+        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
         *) echo "unknown argument: $arg (try --help)" >&2; exit 1 ;;
     esac
 done
 if [[ ${#SUITES[@]} -eq 0 ]]; then
-    sed -n '2,27p' "$0"
+    sed -n '2,28p' "$0"
     exit 1
 fi
 
@@ -90,13 +93,15 @@ mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
 echo "Building benchmarks..."
-cargo +nightly bench --features gpu-metal --bench split_sweep --bench whir_commit --no-run 2>&1 \
+cargo +nightly bench --features gpu-metal --bench split_sweep --bench whir_commit --bench merkle_split --no-run 2>&1 \
     | grep -E "^error|Executable" || true
 SPLIT_BIN=$(cargo +nightly bench --features gpu-metal --bench split_sweep --no-run 2>&1 \
     | sed -n 's/.*Executable .*(\(.*\)).*/\1/p' | tail -1)
 COMMIT_BIN=$(cargo +nightly bench --features gpu-metal --bench whir_commit --no-run 2>&1 \
     | sed -n 's/.*Executable .*(\(.*\)).*/\1/p' | tail -1)
-[[ -x "$SPLIT_BIN" && -x "$COMMIT_BIN" ]] || { echo "build failed" >&2; exit 1; }
+MERKLE_BIN=$(cargo +nightly bench --features gpu-metal --bench merkle_split --no-run 2>&1 \
+    | sed -n 's/.*Executable .*(\(.*\)).*/\1/p' | tail -1)
+[[ -x "$SPLIT_BIN" && -x "$COMMIT_BIN" && -x "$MERKLE_BIN" ]] || { echo "build failed" >&2; exit 1; }
 
 # `head` closes pipes early; that is not a failure here.
 set +o pipefail
@@ -170,6 +175,14 @@ split_run() {
         SPLIT_WARMUP_SECS="$WARMUP" SPLIT_OUT="$OUT_DIR/$name.csv" "$SPLIT_BIN" --bench
 }
 
+# $1 = log height, $2 = width, $3 = mode, $4 = CPU threads
+merkle_run() {
+    local name="merkle-$1x$2-$3-t$4"
+    run_phase "$name" env MERKLE_LOG_HEIGHT="$1" MERKLE_WIDTH="$2" MERKLE_CPU_SHARES=1,2,3,4,5 \
+        MERKLE_GPU_MODE="$3" MERKLE_THREADS="$4" MERKLE_SAMPLES="$(samples_for "$1" "$2")" \
+        MERKLE_WARMUP_SECS="$WARMUP" MERKLE_OUT="$OUT_DIR/$name.csv" "$MERKLE_BIN" --bench
+}
+
 for suite in "${SUITES[@]}"; do
     case "$suite" in
         crossover)
@@ -197,6 +210,15 @@ for suite in "${SUITES[@]}"; do
                     COMMIT_SAMPLES="$n" COMMIT_WARMUP_SECS="$WARMUP" COMMIT_GPU_MODE="$mode" \
                     COMMIT_OUT="$OUT_DIR/commit-$mode.csv" "$COMMIT_BIN" --bench
             done
+            ;;
+        merkle)
+            for mode in bursty primed; do
+                for h in 16 18 20; do
+                    merkle_run "$h" 32 "$mode" "$THREADS"
+                done
+                merkle_run 18 128 "$mode" "$THREADS"
+            done
+            merkle_run 18 32 primed 12
             ;;
         trace)
             n=20000
@@ -235,4 +257,4 @@ KEEPALIVE_PID=""
 
 echo
 echo "Results in $OUT_DIR"
-echo "Summarise with: python3 $SCRIPT_DIR/analyze_results.py \"$OUT_DIR\""
+echo "Summarise with: python3 $SCRIPT_DIR/analyse_results.py \"$OUT_DIR\""
