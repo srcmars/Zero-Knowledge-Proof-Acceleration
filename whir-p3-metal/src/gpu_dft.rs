@@ -1936,8 +1936,20 @@ impl MetalBabyBearDft {
         unsafe { std::slice::from_raw_parts(ptr, out_elems) }.to_vec()
     }
 
+    fn assert_merkle_completed(status: MTLCommandBufferStatus) {
+        assert_eq!(
+            status,
+            MTLCommandBufferStatus::Completed,
+            "Metal Merkle command failed before digest readback"
+        );
+    }
+
     /// Build Merkle digest layers on GPU from a raw BabyBear slice.
     /// The slice must contain `height * width` elements in row-major order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command buffer status after the wait is anything other than `Completed`.
     pub fn gpu_build_merkle_digests_raw(
         &self,
         data: &[BabyBear],
@@ -1958,6 +1970,7 @@ impl MetalBabyBearDft {
             enc.end_encoding();
             cmd.commit();
             cmd.wait_until_completed();
+            Self::assert_merkle_completed(cmd.status());
             merkle
         });
 
@@ -1965,6 +1978,10 @@ impl MetalBabyBearDft {
     }
 
     /// Build Merkle digest layers on GPU from a row-major matrix.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command buffer status after the wait is anything other than `Completed`.
     pub fn gpu_build_merkle_digests(
         &self,
         mat: &RowMajorMatrix<BabyBear>,
@@ -1974,6 +1991,10 @@ impl MetalBabyBearDft {
 
     /// Commit a matrix using GPU Merkle: hash all rows, build compression tree.
     /// Returns `(MerkleCap, MerkleTree)` compatible with plonky3's `MerkleTreeMmcs`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command buffer status after the wait is anything other than `Completed`.
     pub fn gpu_commit_matrix(
         &self,
         mat: RowMajorMatrix<BabyBear>,
@@ -2810,6 +2831,7 @@ use p3_symmetric::{CryptographicHasher, PseudoCompressionFunction};
 
 /// GPU-accelerated MMCS that uses Metal Poseidon2 for Merkle tree construction.
 /// Delegates `open_batch` and `verify_batch` to the inner `MerkleTreeMmcs`.
+/// A failed Metal command in `Mmcs::commit` panics before digest readback.
 pub struct GpuMmcs<P, PW, H, C, const N: usize, const DIGEST_ELEMS: usize> {
     inner: MerkleTreeMmcs<P, PW, H, C, N, DIGEST_ELEMS>,
     gpu: MetalBabyBearDft,
@@ -3780,6 +3802,20 @@ mod tests {
                     "algebra_batch mismatch at log_n={log_n}, ef_width={ef_width}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn merkle_requires_successful_completion() {
+        use MTLCommandBufferStatus::{
+            Committed, Completed, Enqueued, Error, NotEnqueued, Scheduled,
+        };
+
+        MetalBabyBearDft::assert_merkle_completed(Completed);
+        for status in [NotEnqueued, Enqueued, Committed, Scheduled, Error] {
+            let result =
+                std::panic::catch_unwind(|| MetalBabyBearDft::assert_merkle_completed(status));
+            assert!(result.is_err(), "accepted {status:?}");
         }
     }
 
