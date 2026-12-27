@@ -147,3 +147,8 @@ required-features = ["gpu-metal"]
 name = "merkle_commit"
 harness = false
 required-features = ["parallel"]
+
+[[bench]]
+name = "ntt"
+harness = false
+required-features = ["parallel"]
