@@ -87,12 +87,7 @@ fn benchmark_raw_dft(c: &mut Criterion) {
     let mut group = c.benchmark_group("raw_dft");
 
     for log_n in [14, 16, 18, 20, 22] {
-        let widths: &[usize] = if log_n == 14 {
-            &[1, 4, 8, 12, 16, 64]
-        } else {
-            &[1, 16, 64]
-        };
-        for &width in widths {
+        for width in [1, 16, 64] {
             let n: usize = 1 << log_n;
             let mut rng = SmallRng::seed_from_u64(0);
             let values: Vec<F> = (0..n * width).map(|_| rng.random()).collect();
@@ -114,45 +109,51 @@ fn benchmark_raw_dft(c: &mut Criterion) {
                     criterion::BatchSize::LargeInput,
                 );
             });
+        }
+    }
 
-            if log_n == 14 && matches!(width, 4 | 8 | 12 | 16) {
-                group.bench_function(format!("metal_gpu_execution_{log_n}x{width}"), |b| {
-                    let expected = cpu_dft.dft_batch(RowMajorMatrix::new(values.clone(), width));
-                    let mut check = RowMajorMatrix::new(values.clone(), width);
-                    gpu_dft
-                        .gpu_dft_batch_timed(&mut check)
+    let log_n = 14;
+    let n = 1 << log_n;
+    for width in [4, 8, 12, 16] {
+        let mut rng = SmallRng::seed_from_u64(0);
+        let values: Vec<F> = (0..n * width).map(|_| rng.random()).collect();
+        let cpu_dft = Radix2DFTSmallBatch::<F>::new(n);
+        let gpu_dft = MetalBabyBearDft::new(n);
+        group.bench_function(format!("metal_gpu_execution_{log_n}x{width}"), |b| {
+            let expected = cpu_dft.dft_batch(RowMajorMatrix::new(values.clone(), width));
+            let mut check = RowMajorMatrix::new(values.clone(), width);
+            gpu_dft
+                .gpu_dft_batch_timed(&mut check)
+                .expect("Metal transform and GPU timestamps are required");
+            assert_eq!(check.values, expected.values);
+
+            b.iter_custom(|iterations| {
+                let mut gpu_time = Duration::ZERO;
+                for _ in 0..iterations {
+                    let mut mat = RowMajorMatrix::new(values.clone(), width);
+                    gpu_time += gpu_dft
+                        .gpu_dft_batch_timed(&mut mat)
                         .expect("Metal transform and GPU timestamps are required");
-                    assert_eq!(check.values, expected.values);
+                }
+                gpu_time
+            });
+        });
 
-                    b.iter_custom(|iterations| {
-                        let mut gpu_time = Duration::ZERO;
-                        for _ in 0..iterations {
-                            let mut mat = RowMajorMatrix::new(values.clone(), width);
-                            gpu_time += gpu_dft
-                                .gpu_dft_batch_timed(&mut mat)
-                                .expect("Metal transform and GPU timestamps are required");
-                        }
-                        gpu_time
-                    });
-                });
-            }
+        if width == 16 {
+            group.bench_function("split_cpu8_metal8_14x16", |b| {
+                let input = RowMajorMatrix::new(values.clone(), width);
+                let expected = cpu_dft.dft_batch(input.clone());
+                assert_eq!(
+                    split_dft_batch(input, &cpu_dft, &gpu_dft).values,
+                    expected.values,
+                );
 
-            if (log_n, width) == (14, 16) {
-                group.bench_function("split_cpu8_metal8_14x16", |b| {
-                    let input = RowMajorMatrix::new(values.clone(), width);
-                    let expected = cpu_dft.dft_batch(input.clone());
-                    assert_eq!(
-                        split_dft_batch(input, &cpu_dft, &gpu_dft).values,
-                        expected.values,
-                    );
-
-                    b.iter_batched(
-                        || RowMajorMatrix::new(values.clone(), width),
-                        |mat| split_dft_batch(mat, &cpu_dft, &gpu_dft),
-                        criterion::BatchSize::LargeInput,
-                    );
-                });
-            }
+                b.iter_batched(
+                    || RowMajorMatrix::new(values.clone(), width),
+                    |mat| split_dft_batch(mat, &cpu_dft, &gpu_dft),
+                    criterion::BatchSize::LargeInput,
+                );
+            });
         }
     }
 
