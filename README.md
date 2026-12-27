@@ -13,3 +13,4 @@ cargo +nightly test --features gpu-metal
 ```
 
 The shared Criterion benchmark is [benches/dft_gpu.rs](whir-p3-metal/benches/dft_gpu.rs).
+For a [CPU and Metal NTT comparison](docs/ntt-benchmark.md) that disallows CPU fallback, use the dedicated `ntt` benchmark.
