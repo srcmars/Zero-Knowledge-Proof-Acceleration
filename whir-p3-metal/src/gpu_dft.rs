@@ -270,8 +270,16 @@ unsafe fn fast_memcpy_from_gpu(dst: *mut u8, src: *const u8, len: usize) {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 enum GpuDftError {
+    #[error("matrix dimensions are outside the Metal DFT limits")]
+    UnsupportedShape,
     #[error("Metal DFT command ended with status {0:?}")]
     CommandFailed(MTLCommandBufferStatus),
+}
+
+#[derive(Clone, Copy)]
+enum ZeroCopyFailure {
+    RetryWithCopy,
+    ReturnError,
 }
 
 fn check_dft_completion(status: MTLCommandBufferStatus) -> Result<(), GpuDftError> {
@@ -2062,13 +2070,24 @@ impl MetalBabyBearDft {
     }
 
     fn try_gpu_dft_inplace(&self, values: &mut Vec<BabyBear>, height: usize, width: usize) -> Option<()> {
+        self.gpu_dft_inplace(values, height, width, ZeroCopyFailure::RetryWithCopy)
+            .ok()
+    }
+
+    fn gpu_dft_inplace(
+        &self,
+        values: &mut Vec<BabyBear>,
+        height: usize,
+        width: usize,
+        on_failure: ZeroCopyFailure,
+    ) -> Result<(), GpuDftError> {
         let log_n = log2_strict_usize(height) as u32;
         if log_n < self.gpu_min_log_n || log_n > Self::gpu_max_log_n() {
-            return None;
+            return Err(GpuDftError::UnsupportedShape);
         }
         let total_bytes_val = height * width * size_of::<u32>();
         if total_bytes_val > Self::gpu_max_total_bytes() || total_bytes_val < Self::GPU_MIN_TOTAL_BYTES {
-            return None;
+            return Err(GpuDftError::UnsupportedShape);
         }
 
         let total_bytes = (height * width * size_of::<u32>()) as u64;
@@ -2078,7 +2097,7 @@ impl MetalBabyBearDft {
         // Try zero-copy: wrap values directly as a Metal buffer.
         if let Some(zc_buf) = self.try_zero_copy_buffer(values, total_bytes) {
             let data_buf = Self::acquire_buf(&self.data_buf_cache, &self.device, total_bytes);
-            let ok = autoreleasepool(|| {
+            let result = autoreleasepool(|| {
                 let cmd = self.queue.new_command_buffer();
                 let enc = cmd.new_compute_command_encoder();
                 if use_four_step {
@@ -2093,10 +2112,12 @@ impl MetalBabyBearDft {
                 enc.end_encoding();
                 cmd.commit();
                 cmd.wait_until_completed();
-                check_dft_completion(cmd.status()).is_ok()
+                check_dft_completion(cmd.status())
             });
             Self::release_buf(&self.data_buf_cache, data_buf);
-            if ok { return Some(()); }
+            if result.is_ok() || matches!(on_failure, ZeroCopyFailure::ReturnError) {
+                return result;
+            }
         }
 
         // Fallback: managed buffers with memcpy both ways.
@@ -2110,7 +2131,7 @@ impl MetalBabyBearDft {
         }
         let dst_buf = Self::acquire_buf(&self.temp_buf_cache, &self.device, total_bytes);
 
-        let ok = autoreleasepool(|| {
+        let result = autoreleasepool(|| {
             let cmd = self.queue.new_command_buffer();
             let enc = cmd.new_compute_command_encoder();
             if use_four_step {
@@ -2126,13 +2147,13 @@ impl MetalBabyBearDft {
             enc.end_encoding();
             cmd.commit();
             cmd.wait_until_completed();
-            check_dft_completion(cmd.status()).is_ok()
+            check_dft_completion(cmd.status())
         });
 
-        if !ok {
+        if result.is_err() {
             Self::release_buf(&self.data_buf_cache, data_buf);
             Self::release_buf(&self.temp_buf_cache, dst_buf);
-            return None;
+            return result;
         }
 
         // Four-step result is in data_buf; DIF result is in dst_buf
@@ -2147,7 +2168,7 @@ impl MetalBabyBearDft {
 
         Self::release_buf(&self.data_buf_cache, data_buf);
         Self::release_buf(&self.temp_buf_cache, dst_buf);
-        Some(())
+        Ok(())
     }
 
     /// Dispatch the Stockham radix-4 kernel.
