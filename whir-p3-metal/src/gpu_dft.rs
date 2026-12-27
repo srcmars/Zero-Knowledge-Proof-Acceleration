@@ -268,8 +268,9 @@ unsafe fn fast_memcpy_from_gpu(dst: *mut u8, src: *const u8, len: usize) {
     fast_memcpy(dst, src, len);
 }
 
+/// Failure of a Metal-only batch transform.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-enum GpuDftError {
+pub enum GpuDftError {
     #[error("matrix dimensions are outside the Metal DFT limits")]
     UnsupportedShape,
     #[error("Metal DFT command ended with status {0:?}")]
@@ -2069,6 +2070,27 @@ impl MetalBabyBearDft {
         Some(buf)
     }
 
+    /// Run one forward transform on Metal without retrying or falling back to the CPU.
+    ///
+    /// The input is consumed because a failed in-place command may have overwritten it.
+    /// Returns an error if the shape is unsupported or the command fails.
+    pub fn try_gpu_dft_batch(
+        &self,
+        mut mat: RowMajorMatrix<BabyBear>,
+    ) -> Result<RowMajorMatrix<BabyBear>, GpuDftError> {
+        let (height, width) = (mat.height(), mat.width());
+        // Dispatch limits can be overridden, but field and shader limits cannot.
+        if !height.is_power_of_two()
+            || height > 1 << BabyBear::TWO_ADICITY
+            || height * width != mat.values.len()
+            || mat.values.len() > u32::MAX as usize
+        {
+            return Err(GpuDftError::UnsupportedShape);
+        }
+        self.gpu_dft_inplace(&mut mat.values, height, width, ZeroCopyFailure::ReturnError)?;
+        Ok(mat)
+    }
+
     fn try_gpu_dft_inplace(&self, values: &mut Vec<BabyBear>, height: usize, width: usize) -> Option<()> {
         self.gpu_dft_inplace(values, height, width, ZeroCopyFailure::RetryWithCopy)
             .ok()
@@ -3708,6 +3730,30 @@ mod tests {
                 check_dft_completion(status),
                 Err(GpuDftError::CommandFailed(status))
             );
+        }
+    }
+
+    #[test]
+    fn metal_only_dft_rejects_unsupported_shapes() {
+        let gpu = MetalBabyBearDft::default();
+        for (height, width) in [(3, 4), (1 << 14, 1)] {
+            let input = RowMajorMatrix::new(vec![BabyBear::ONE; height * width], width);
+            assert_eq!(
+                gpu.try_gpu_dft_batch(input),
+                Err(GpuDftError::UnsupportedShape)
+            );
+        }
+    }
+
+    #[test]
+    fn metal_only_dft_matches_cpu() {
+        let gpu = MetalBabyBearDft::default();
+        let cpu = Radix2DFTSmallBatch::<BabyBear>::default();
+        for width in [4, 8, 12, 16] {
+            let input = RowMajorMatrix::rand(&mut SmallRng::seed_from_u64(0), 1 << 14, width);
+            let expected = cpu.dft_batch(input.clone());
+            let actual = gpu.try_gpu_dft_batch(input).unwrap();
+            assert!(actual == expected, "DFT mismatch at width {width}");
         }
     }
 
