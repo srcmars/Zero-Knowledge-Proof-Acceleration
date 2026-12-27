@@ -3819,25 +3819,78 @@ mod tests {
         }
     }
 
+    type Packed = <BabyBear as Field>::Packing;
+    type Perm = Poseidon2BabyBear<16>;
+    type LeafHash = p3_symmetric::PaddingFreeSponge<Perm, 16, 8, 8>;
+    type Compress = p3_symmetric::TruncatedPermutation<Perm, 2, 8, 16>;
+    type CpuMmcs = MerkleTreeMmcs<Packed, Packed, LeafHash, Compress, 2, 8>;
+
+    fn cpu_mmcs() -> CpuMmcs {
+        let perm = Perm::new_from_rng_128(&mut SmallRng::seed_from_u64(1));
+        CpuMmcs::new(LeafHash::new(perm.clone()), Compress::new(perm), 0)
+    }
+
+    #[test]
+    fn gpu_commit_matrix_matches_cpu_after_another_build() {
+        use p3_merkle_tree::MerkleTreeError::CapMismatch;
+
+        let gpu = MetalBabyBearDft::default();
+        let cpu = cpu_mmcs();
+        for (height, width) in [(1 << 10, 16), (1 << 15, 64)] {
+            let mut rng = SmallRng::seed_from_u64(0);
+            let input = RowMajorMatrix::<BabyBear>::rand(&mut rng, height, width);
+            let dims = [input.dimensions()];
+            let zeros = RowMajorMatrix::default(width, height);
+            let (expected, reference) = cpu.commit_matrix(input.clone());
+            let (expected_zeros, _) = cpu.commit_matrix(zeros.clone());
+            assert_ne!(expected, expected_zeros);
+
+            let (cap, tree) = gpu.gpu_commit_matrix(input);
+            let (zero_cap, zero_tree) = gpu.gpu_commit_matrix(zeros);
+            assert_eq!(zero_cap, expected_zeros, "{height}x{width}");
+            drop(zero_tree);
+
+            assert_eq!(cap, expected, "{height}x{width}");
+            assert!(
+                cpu.get_matrices(&tree) == cpu.get_matrices(&reference),
+                "{height}x{width} retained input"
+            );
+            assert_eq!(tree.num_layers(), reference.num_layers());
+            for depth in 0..reference.num_layers() {
+                assert!(
+                    tree.cap(depth) == reference.cap(depth),
+                    "{height}x{width} depth {depth}"
+                );
+            }
+
+            for index in [0, 1, height / 2, height - 1] {
+                let opening = cpu.open_batch(index, &tree);
+                let cpu_opening = cpu.open_batch(index, &reference);
+                assert_eq!(opening.opened_values, cpu_opening.opened_values);
+                assert_eq!(opening.opening_proof, cpu_opening.opening_proof);
+                cpu.verify_batch(&expected, &dims, index, (&opening).into())
+                    .unwrap();
+
+                let mut bad_row = opening.clone();
+                bad_row.opened_values[0][0] += BabyBear::ONE;
+                assert!(matches!(
+                    cpu.verify_batch(&expected, &dims, index, (&bad_row).into()),
+                    Err(CapMismatch)
+                ));
+
+                let mut bad_path = opening;
+                bad_path.opening_proof[0][0] += BabyBear::ONE;
+                assert!(matches!(
+                    cpu.verify_batch(&expected, &dims, index, (&bad_path).into()),
+                    Err(CapMismatch)
+                ));
+            }
+        }
+    }
+
     #[test]
     fn gpu_mmcs_matches_cpu_mmcs() {
-        use p3_baby_bear::Poseidon2BabyBear;
-        use p3_commit::Mmcs;
-        use p3_merkle_tree::MerkleTreeMmcs;
-        use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
-
-        type Perm = Poseidon2BabyBear<16>;
-        type MyHash = PaddingFreeSponge<Perm, 16, 8, 8>;
-        type MyCompress = TruncatedPermutation<Perm, 2, 8, 16>;
-        type PackedF = <BabyBear as p3_field::Field>::Packing;
-        type CpuMmcs = MerkleTreeMmcs<PackedF, PackedF, MyHash, MyCompress, 2, 8>;
-
-        let mut rng = SmallRng::seed_from_u64(1);
-        let perm = Perm::new_from_rng_128(&mut rng);
-        let hash = MyHash::new(perm.clone());
-        let compress = MyCompress::new(perm);
-        let cpu_mmcs = CpuMmcs::new(hash, compress, 0);
-
+        let cpu_mmcs = cpu_mmcs();
         let gpu = MetalBabyBearDft::default();
         let gpu_mmcs = GpuMmcs::new(cpu_mmcs.clone(), gpu);
 
