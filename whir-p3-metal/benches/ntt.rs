@@ -24,7 +24,7 @@ fn ntt(c: &mut Criterion) {
             b.iter_batched(
                 || matrix.clone(),
                 |input| cpu.dft_batch(input),
-                BatchSize::PerIteration,
+                BatchSize::LargeInput,
             );
         });
 
@@ -48,7 +48,7 @@ fn ntt(c: &mut Criterion) {
                 b.iter_batched(
                     || matrix.clone(),
                     |input| gpu.try_gpu_dft_batch(input).expect("Metal NTT failed"),
-                    BatchSize::PerIteration,
+                    BatchSize::LargeInput,
                 );
             });
         }
