@@ -268,6 +268,20 @@ unsafe fn fast_memcpy_from_gpu(dst: *mut u8, src: *const u8, len: usize) {
     fast_memcpy(dst, src, len);
 }
 
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+enum GpuDftError {
+    #[error("Metal DFT command ended with status {0:?}")]
+    CommandFailed(MTLCommandBufferStatus),
+}
+
+fn check_dft_completion(status: MTLCommandBufferStatus) -> Result<(), GpuDftError> {
+    if status == MTLCommandBufferStatus::Completed {
+        Ok(())
+    } else {
+        Err(GpuDftError::CommandFailed(status))
+    }
+}
+
 /// Metal-backed DFT for BabyBear (macOS).
 /// Falls back to CPU for small sizes or if the GPU fails.
 ///
@@ -2079,7 +2093,7 @@ impl MetalBabyBearDft {
                 enc.end_encoding();
                 cmd.commit();
                 cmd.wait_until_completed();
-                cmd.status() != MTLCommandBufferStatus::Error
+                check_dft_completion(cmd.status()).is_ok()
             });
             Self::release_buf(&self.data_buf_cache, data_buf);
             if ok { return Some(()); }
@@ -2112,7 +2126,7 @@ impl MetalBabyBearDft {
             enc.end_encoding();
             cmd.commit();
             cmd.wait_until_completed();
-            cmd.status() != MTLCommandBufferStatus::Error
+            check_dft_completion(cmd.status()).is_ok()
         });
 
         if !ok {
@@ -3660,6 +3674,19 @@ mod tests {
 
             eprintln!("[{log_n}x{width} ({data_gb:.2}GB)] gpu_pure={gpu_ms:.1}ms copy_in={copy_in_ms:.1}ms copy_out={copy_out_ms:.1}ms full_flow={full_ms:.1}ms overhead={:.1}ms",
                 full_ms - gpu_ms);
+        }
+    }
+
+    #[test]
+    fn metal_dft_requires_completion() {
+        use MTLCommandBufferStatus::{Committed, Completed, Enqueued, Error, NotEnqueued, Scheduled};
+
+        assert_eq!(check_dft_completion(Completed), Ok(()));
+        for status in [NotEnqueued, Enqueued, Committed, Scheduled, Error] {
+            assert_eq!(
+                check_dft_completion(status),
+                Err(GpuDftError::CommandFailed(status))
+            );
         }
     }
 
