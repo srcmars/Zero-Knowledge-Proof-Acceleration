@@ -1,0 +1,16 @@
+name: Rust tests
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.93.0
+      - name: Run CPU library tests
+        working-directory: whir-p3-metal
+        run: cargo test --lib
