@@ -1,0 +1,5 @@
+capture,calls,matched,submission_us,submission_end_to_completion_us,active_us,before_gpu_us,after_gpu_us,outside_compute_us,full_overlap_calls,blocked_outside_compute_us,blocked_outside_compute_pct
+A-metal-metal-2097152x16,180,180,58.2705,30366.2085,25785.5625,4449.9585,118.563,4572.709,,,
+A-metalthread-metal-2097152x16,180,180,57.417,30378.104,25784.875,4438.3745,130.75,4574.0625,180,4562.312,15.0308
+B-metal-metal-2097152x16,180,180,55.9995,30323.8125,25785.792,4388.167,131.604,4523.6665,,,
+B-metalthread-metal-2097152x16,180,180,57.583,30408.4375,25782.0835,4488.375,125.833,4608.396,180,4596.5835,15.1515

@@ -134,6 +134,13 @@
 - In large CPU runs V and Y, the ten busiest background processes averaged 39.4% and 25.7% of one core during collection.
 - Across the four GPU captures this ranged from 29.1% to 82.5%, including Instruments services.
 
+## Profile data
+
+- [CPU counts](../results/merkle-m4-pro/profiling/cpu.csv) use separate main and worker sample totals for each capture.
+- [Metal timings](../results/merkle-m4-pro/profiling/metal.csv) give per-call medians in µs, with blank blocking fields where Thread Activity was off.
+- [Shader timings](../results/merkle-m4-pro/profiling/shaders.csv) use calls with all 20 intervals present and disjoint.
+- [CPU counters](../results/merkle-m4-pro/profiling/counters.csv) report the cycle-weighted worker percentages and miss rates from separate runs.
+
 ## Local evidence
 
 - Raw files are under `~/merkle-results/instruments-649f55b-zpmCAse3/captures/<run>-<tool>-<backend>-<shape>/`.
