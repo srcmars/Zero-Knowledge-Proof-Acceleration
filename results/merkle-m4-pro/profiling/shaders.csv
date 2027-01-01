@@ -1,0 +1,5 @@
+capture,shader,matched,included_calls,median_us,median_active_share_pct,unattributed_us
+A-metalthread-metal-2097152x16,poseidon2_hash4_compress3,180,177,22919.792,88.875,610.459
+A-metalthread-metal-2097152x16,poseidon2_merkle_compress,180,177,2259.876,8.7654,610.459
+B-metalthread-metal-2097152x16,poseidon2_hash4_compress3,180,175,22921.084,88.8565,613.75
+B-metalthread-metal-2097152x16,poseidon2_merkle_compress,180,175,2261.125,8.7715,613.75

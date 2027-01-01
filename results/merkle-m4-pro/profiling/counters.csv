@@ -1,0 +1,17 @@
+capture,metric,value
+A-core-cpu-2097152x16,instruction_processing_bottleneck_pct,56.36517
+A-l1data-cpu-2097152x16,load_misses_per_1000_load_uops,9.1902
+A-l1data-cpu-2097152x16,store_misses_per_1000_store_uops,25.7003
+A-processing-cpu-2097152x16,executing_pct,97.8916
+A-processing-cpu-2097152x16,execution_latency_pct,0.96863
+A-processing-cpu-2097152x16,critical_l1d_miss_pct,0.88569
+A-processing-cpu-2097152x16,critical_l1d_miss_while_executing_pct,0.19281
+A-processing-cpu-2097152x16,noncritical_l1d_miss_pct,0.06126
+B-core-cpu-2097152x16,instruction_processing_bottleneck_pct,57.95542
+B-l1data-cpu-2097152x16,load_misses_per_1000_load_uops,8.428
+B-l1data-cpu-2097152x16,store_misses_per_1000_store_uops,27.2638
+B-processing-cpu-2097152x16,executing_pct,94.56468
+B-processing-cpu-2097152x16,execution_latency_pct,1.0685
+B-processing-cpu-2097152x16,critical_l1d_miss_pct,3.24299
+B-processing-cpu-2097152x16,critical_l1d_miss_while_executing_pct,1.04046
+B-processing-cpu-2097152x16,noncritical_l1d_miss_pct,0.08337
