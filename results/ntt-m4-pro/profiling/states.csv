@@ -1,0 +1,21 @@
+capture,state,commands,active_p50_us,submission_end_to_completion_p50_us
+C-metal-metal-16384x16,Maximum,16874,72.333,219.042
+C-metal-metal-16384x16,Medium,579,80.333,238.0
+C-metal-metal-16384x16,Minimum,213,308.084,466.209
+C-metal-metal-16384x16,Mixed or unavailable,2,283.7705,438.2705
+C-metal-metal-16384x4,Maximum,21397,31.708,162.375
+C-metal-metal-16384x4,Medium,1331,39.25,173.709
+C-metal-metal-16384x4,Minimum,2379,132.875,253.5
+C-metal-metal-16384x4,Mixed or unavailable,3,48.375,259.583
+D-metal-metal-16384x16,Maximum,15871,71.75,202.208
+D-metal-metal-16384x16,Medium,794,86.125,247.208
+D-metal-metal-16384x16,Minimum,1001,133.375,303.959
+D-metal-metal-16384x16,Mixed or unavailable,4,102.9165,265.917
+D-metal-metal-16384x4,Maximum,20264,31.875,166.958
+D-metal-metal-16384x4,Medium,1785,36.167,158.25
+D-metal-metal-16384x4,Minimum,1198,132.042,249.375
+D-metal-metal-16384x4,Mixed or unavailable,3,57.125,186.583
+R-metal-metal-16384x16,Maximum,16624,72.25,218.042
+R-metal-metal-16384x16,Medium,945,79.417,249.375
+R-metal-metal-16384x16,Minimum,1026,308.917,469.7295
+R-metal-metal-16384x16,Mixed or unavailable,5,126.625,259.875
