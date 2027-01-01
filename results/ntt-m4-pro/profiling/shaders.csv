@@ -1,0 +1,13 @@
+capture,shader,matched,included_calls,median_us,median_active_share_pct
+E-metalthread-metal-16384x16,bb_buf_copy,18600,12601,2.75,3.7997
+E-metalthread-metal-16384x16,bb_dif_r2,18600,18596,3.875,5.3173
+E-metalthread-metal-16384x16,bb_dif_shared_bitrev_xl,18600,18596,51.959,71.7922
+E-metalthread-metal-16384x4,bb_buf_copy,24645,16301,1.417,4.3632
+E-metalthread-metal-16384x4,bb_dif_r2,24645,23249,1.458,4.4293
+E-metalthread-metal-16384x4,bb_dif_shared_bitrev_xl,24645,24645,19.459,62.2198
+F-metalthread-metal-16384x16,bb_buf_copy,18600,11624,2.833,3.8892
+F-metalthread-metal-16384x16,bb_dif_r2,18600,18373,3.875,5.3602
+F-metalthread-metal-16384x16,bb_dif_shared_bitrev_xl,18600,18373,52.084,72.3159
+F-metalthread-metal-16384x4,bb_buf_copy,26040,19081,1.333,4.213
+F-metalthread-metal-16384x4,bb_dif_r2,26040,24657,1.541,4.4792
+F-metalthread-metal-16384x4,bb_dif_shared_bitrev_xl,26040,25605,19.459,62.0175

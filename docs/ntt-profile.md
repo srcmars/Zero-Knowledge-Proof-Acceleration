@@ -91,6 +91,13 @@
 - Metal System Trace showed other processes active on the GPU for 5.7–6.8% of the measured windows in A/B, so we repeated with the displays asleep.
 - Other processes used less than 0.022% of the measured Metal windows in C–F and R.
 
+## Profile data
+
+- [CPU counts](../results/ntt-m4-pro/profiling/cpu.csv) use separate main and worker sample totals for each capture.
+- [Metal timings](../results/ntt-m4-pro/profiling/metal.csv) give per-call medians in µs, with blank blocking fields where Thread Activity was off.
+- [Shader timings](../results/ntt-m4-pro/profiling/shaders.csv) use calls with a contained interval for each shader, so coverage varies by shader.
+- [GPU states](../results/ntt-m4-pro/profiling/states.csv) group matched calls by the state covering the full compute interval.
+
 ## Local evidence
 
 - Raw files are under `~/ntt-results/instruments-649f55b-cei1Re9o/captures/<run>-<tool>-<backend>-<shape>/`.
