@@ -1,171 +1,158 @@
-# Forward BabyBear NTT profile on Apple M4 Pro
+# Forward BabyBear NTT on Apple M4 Pro
 
-- **CPU bit reversal** took about 100 µs at both widths.
-  Its median share of transform time rose from 37–38% at 16 columns to 53–54% at four.
-- **Metal execution** on the GPU occupied 41–42% of the host wait at 16 columns and 25–26% at four (median per call).
+- The main thread waited for bit reversal in about half its samples at four columns and just over a third at 16.
+- At four columns the GPU was active for about 55% less time, while the median time from submission end to completion fell by 17–23%.
 
-## Unprofiled baseline
+## Workload and baseline
 
-The [benchmark from PR #17](https://github.com/srcmars/Zero-Knowledge-Proof-Acceleration/pull/17) applies one forward number-theoretic transform (NTT) per column of a 16,384-row matrix.
-
-- Both backends use owned clones of the same seed-0 matrix.
-  [Criterion 0.8.2](https://docs.rs/criterion/0.8.2/src/criterion/bencher.rs.html#245-276) excludes cloning and output destruction with `LargeInput`.
-- The [Metal benchmark](../whir-p3-metal/benches/ntt.rs#L31-L52) checks the full result against the CPU once before timing.
-  Errors stop the run without retry or CPU fallback.
-
-The [baseline](../results/ntt-m4-pro/README.md) reports medians of process medians in µs per matrix.
-A power-log query overlapped S2, so we compare S1 and S3.
-
-| Columns | S1 CPU | S1 Metal | S3 CPU | S3 Metal |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 281.8 | 193.0 | 270.4 | 195.0 |
-| 4 | 190.5 | 139.7 | 188.0 | 144.5 |
+- The [PR #17 harness](../whir-p3-metal/benches/ntt.rs#L12-L52) runs one forward number-theoretic transform per column of a seed-0 BabyBear matrix with 16,384 rows.
+- [Criterion 0.8.2](https://docs.rs/criterion/0.8.2/src/criterion/bencher.rs.html#245-276) times each `LargeInput` batch after input cloning and before output destruction.
+- [Baseline S1 and S3](../results/ntt-m4-pro/README.md) measured 281.8 and 270.4 µs on CPU and 193.0 and 195.0 µs on Metal at 16 columns.
+- At 16 columns, fresh unprofiled runs U/V gave medians of 272–292 µs on CPU and 194–197 µs on Metal.
+- Profiled medians were 325–327 µs under Samply D/R and 238–245 µs in Metal traces C/D.
+- `ApplicationsStorageExtension` ran during CPU control V and `mediaanalysisd` during repeat W (278 µs), so these comparisons cannot isolate profiler overhead.
 
 ## CPU
 
-The [Plonky3 transform](https://github.com/Plonky3/Plonky3/blob/090b134a7e4f73191dad8849c410fcc38967a814/dft/src/radix_2_small_batch.rs#L140-L189) ends with [8,128 row swaps](https://github.com/Plonky3/Plonky3/blob/090b134a7e4f73191dad8849c410fcc38967a814/matrix/src/util.rs#L36-L56) for both 64-byte and 16-byte rows.
-Timing these swaps includes scheduling and synchronisation.
+- Samply runs D and R recorded the widths in opposite orders at 1 kHz after `loginwindow` activity in C.
+- Each pair below gives D then R, counting [stacks with a positive CPU delta](https://github.com/mstange/samply/blob/bfe474f657eff5a752f9d0267053397f1add94ac/samply/src/mac/thread_profiler.rs#L133-L195) separately for the main thread and 14 pooled Rayon workers.
+- To exclude initial setup and warm-up, we used the interval from Criterion’s `Collecting` to `Analyzing` messages, trimmed by 50 ms per edge.
+- Inclusive counts include callees, while self counts use the innermost frame after `atos -i` expands inlined calls.
+- Each stack counts once per filter, so these shares describe sampled activity and cannot predict elapsed-time savings.
 
-CPU (E–H) and Metal (P–S) ranges span four process medians per width.
-We computed ratios per call.
-Medians need not add up.
+| Columns | Main samples | Bit reversal | Worker samples | `no_work_found` | Butterfly, inclusive | Butterfly, self |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 4,950 · 4,968 | 36.4% · 35.2% | 69,300 · 69,552 | 71.6% · 71.3% | 9.2% · 9.3% | 5.4% · 5.3% |
+| 4 | 4,962 · 4,946 | 50.6% · 51.7% | 69,467 · 69,244 | 76.2% · 76.4% | 4.0% · 4.1% | 2.0% · 2.1% |
 
-| Columns | NTT setup and outer layers (µs) | Within blocks (µs) | Bit reversal (µs) | Bit reversal / call |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 100.8–104.3 | 65.2–69.6 | 100.3–107.1 | 37.1–37.7% |
-| 4 | 36.6–37.6 | 46.5–47.6 | 97.1–103.0 | 53.2–53.8% |
-
-### Samply results for 16 columns (A–D)
-
-*Self* counts stacks ending at a frame.
-*Inclusive* counts stacks containing it.
-
-- Samply found `reverse_matrix_index_bits` (`radix_2_small_batch.rs:188`) in 34.5–38.2% of main-thread stacks.
-  In A, 1,824 of those 1,836 stacks ended in `__psynch_cvwait`.
-- Across 14 Rayon workers, [`no_work_found`](https://github.com/rayon-rs/rayon/blob/7af20d7692d5decbcb4adcaa079cd607e3e50814/rayon-core/src/sleep/mod.rs#L88-L106) appeared in 72.0–75.8% of stacks.
-  The yield call `swtch_pri` accounted for 67.6–71.2% (self).
-- [`DitButterfly::apply_to_rows`](https://github.com/Plonky3/Plonky3/blob/090b134a7e4f73191dad8849c410fcc38967a814/dft/src/butterflies.rs#L190-L203) accounted for 4.7–5.9% of worker samples (self) and 7.9–9.4% (inclusive).
-
-These shares overlap and cannot measure idle capacity.
-A worker may finish work between samples and be waiting when sampled.
+- Over 99% of main-thread [bit-reversal stacks at `radix_2_small_batch.rs:188`](https://github.com/Plonky3/Plonky3/blob/090b134a7e4f73191dad8849c410fcc38967a814/dft/src/radix_2_small_batch.rs#L185-L189) ended in `__psynch_cvwait` while waiting for parallel row swaps.
+- [`no_work_found`](https://github.com/rayon-rs/rayon/blob/7af20d7692d5decbcb4adcaa079cd607e3e50814/rayon-core/src/sleep/mod.rs#L88-L106) and `WorkerThread::execute` appeared together in 17.8–18.0% of D/R worker samples.
+- At 16 columns, the yield function `swtch_pri` accounted for 67.4% and 67.1% of worker self samples.
+- Butterfly counts refer to [`DitButterfly::apply_to_rows`](https://github.com/Plonky3/Plonky3/blob/090b134a7e4f73191dad8849c410fcc38967a814/dft/src/butterflies.rs#L190-L203).
+- At 16 columns, [input cloning](../whir-p3-metal/benches/ntt.rs#L22-L28) appeared in 212/4,950 main stacks in D and 225/4,968 in R.
+- Seven stacks in D and six in R showed output destruction, also outside the Criterion timer.
+- At 250 Hz, X/Y reproduced the shift in bit-reversal share from 35.8–38.1% to 49.3–52.0% with `textunderstandingd` and `mediaanalysisd` active during X.
 
 ## Metal
 
-At 16 columns, 85.6–86.0% of main-thread stacks included [`wait_until_completed`](../whir-p3-metal/src/gpu_dft.rs#L2139-L2142) (A/B).
-Without [Metal System Trace](https://developer.apple.com/documentation/xcode/metal-developer-workflows), we timed host calls and recorded [GPU timestamps](https://developer.apple.com/documentation/metal/mtlcommandbuffer/gpustarttime) in a separate build.
+- The [strict path](../whir-p3-metal/benches/ntt.rs#L32-L52) checks one full result against the CPU and stops on failure.
+- We expected one command per measured iteration and matched process, submission order, frame, encoder and completion records.
+- Taking the final `sum(iters)` commands excluded the initial correctness check and warm-up.
+- Each pair gives [Metal System Trace](https://developer.apple.com/metal/tools/) medians in µs for C then D, with shader sampling off.
+- Submission includes encoding, and active compute counts the union of each command’s active Compute intervals.
 
-| Columns | Host `commit` (µs) | Host wait (µs) | GPU interval (µs) | Wait outside GPU interval (µs) |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 1.38–1.71 | 176.0–181.4 | 72.0–72.6 | 103.3–107.6 |
-| 4 | 1.46–1.50 | 123.1–131.5 | 31.4–31.6 | 91.5–98.5 |
+| Columns | Matched / measured | Submission | Active compute | Submission end to completion | Time outside compute |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 17,668/17,670 · 17,670/17,670 | 9.0 · 9.2 | 72.4 · 71.9 | 219.5 · 204.1 | 146.5 · 131.2 |
+| 4 | 25,110/25,110 · 23,250/23,250 | 9.6 · 9.6 | 32.5 · 32.5 | 169.0 · 168.6 | 131.1 · 132.7 |
 
-- All 209,715 commands succeeded.
-  Each GPU interval fell inside its host wait.
-  We subtracted GPU time per call but could not isolate queueing or wake-up costs.
-- [Driver scheduling](https://developer.apple.com/documentation/metal/mtlcommandbuffer/kernelstarttime) overlapped GPU execution in 505 calls.
-- Every input used shared memory without host staging.
-  The [encoder](../whir-p3-metal/src/gpu_dft.rs#L2579-L2589) still issued [`bb_buf_copy`](../whir-p3-metal/shaders/babybear_ntt.metal#L60) (1 MiB at width 16, 256 KiB at width 4), then `bb_dif_r2` and `bb_dif_shared_bitrev_xl`.
-- Counters supported [stage boundaries](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers) only (`env/capabilities.txt`).
-  Individual kernel costs, bandwidth and cache behaviour remain unknown.
+- We removed overlapping compute from each submission-end-to-completion interval before taking the median.
+- Run C at 16 columns lacked submission data for frame 33,475 and a GPU interval for frame 33,743.
+- In D at 16 columns, the median time per call fell 5.4% from the first ten Criterion samples to the last ten while `corespotlightd` was active.
+- Repeat R matched all 18,600 calls, with medians of 72.5 µs active and 220.0 µs from submission end to completion.
+- At 16 columns, 213 active compute intervals in C, 1,001 in D and 1,026 in R fell entirely within the minimum GPU performance state.
+- Their medians were 308, 133 and 309 µs respectively, versus about 72 µs at maximum state in each run.
+- The traces cannot explain why the state changed or why the minimum-state medians differed.
 
-![GPU execution falls inside the host wait. Runs P, Q and S contain sample medians near 310 µs.](figures/ntt-metal-timing.png)
+### Where the main thread waited
 
-**Figure 1. Metal at 16 columns.** Panel A shows call 4,802 in P (`intervals.bin`, record 21,186).
-In panel B, median GPU time per Criterion sample reached about 310 µs in P, Q and S (`probe-samples.csv`).
-In Q, a GPU power state change coincided with the slowdown.
-The readings cannot establish its cause.
+- In detailed traces E/F, all 87,885 matched GPU intervals fell inside main-thread blocking.
+- Of the blocked time between submission end and completion, 64.1–64.3% fell outside compute at 16 columns and 78.8–79.2% at four (per-run medians).
+- In E at 16 columns, 835 of 839 [wait stacks](../whir-p3-metal/src/gpu_dft.rs#L2139-L2142) appeared within 10 µs after a completion marker, so we used Thread Activity to measure blocking.
+
+### Shader intervals and copies
+
+- The largest [sampled interval](https://developer.apple.com/videos/play/wwdc2020/10605/?time=445) usually belonged to `bb_dif_shared_bitrev_xl`, which combines butterfly stages and bit reversal.
+- Its E/F medians across calls with a contained interval were 52.0–52.1 µs at 16 columns and 19.5 µs at four.
+- The summary track missed some intervals, so we matched raw shader addresses and GPU submission IDs.
+- In E at 16 columns we linked [`bb_buf_copy` and `bb_dif_r2`](../whir-p3-metal/src/gpu_dft.rs#L2580-L2590) to 18,596 of 18,600 calls.
+- `bb_buf_copy` moves the wrapped input into GPU scratch space before the radix‑2 stage.
+- Excluding 5,995 copy estimates that began before active compute left 12,601 contained intervals with a median of 2.75 µs.
+- In F at the same width, the median was 2.83 µs across 11,624 contained copy intervals.
+- Shader samples can overlap or miss short dispatches, and this example shows a near-median call with all three visible.
+
+![Submission, main-thread blocking, active GPU execution and sampled shader intervals for frame 28,814 in run E.](figures/ntt-metal-timing.png)
 
 ## Questions for the literature review
 
-- How does row width affect synchronisation in parallel bit reversal?
-- How do short GPU transforms amortise submission and completion costs?
-- Which studies separate host latency from GPU execution and control for power state?
+- How do parallel NTTs distribute row swaps and synchronisation as the batch narrows?
+- Which measurements separate driver work, queue delays and thread wake-up in short GPU transforms?
+
+## Capture conditions
+
+- We profiled [`649f55b`](https://github.com/srcmars/Zero-Knowledge-Proof-Acceleration/commit/649f55b857b476e01b9e3e59cff7152bc25b85a1) on 1 January 2027 on an M4 Pro with 10 performance cores, four efficiency cores, 20 GPU cores and 24 GiB of memory.
+- We used macOS 27.3.1 (26C91), Xcode and `xctrace` 27.3 (27C47), Samply 0.13.1 and Rust/Cargo 1.93.0.
+- The harness and transform match [baseline revision `6c2e028`](https://github.com/srcmars/Zero-Knowledge-Proof-Acceleration/commit/6c2e0287e8a6e254d2c2b68a31a711525c6028bf).
+- We added [debug symbols](https://github.com/mstange/samply#turn-on-debug-info-for-full-stacks) and kept the [baseline lockfile](../results/ntt-m4-pro/Cargo.lock), native CPU target, thin LTO and one codegen unit.
+- `dsymutil` lacked debug information for `alloca.o`, and we retained unresolved self samples (under 1.4% of D/R worker samples).
+- `pmset -g batt` reported AC power, 70% battery and no charging before and after every capture.
+- Thermal pressure stayed nominal, the highest PMU sensor reading was 72.03 °C and `GPU_CLTM` recorded no limiting.
+- Direct CPU throttle status was unavailable, and IORegistry sometimes read zero during confirmed GPU activity.
+- Metal System Trace showed other processes active on the GPU for 5.7–6.8% of the measured windows in A/B, so we repeated with the displays asleep.
+- Other processes used less than 0.022% of the measured Metal windows in C–F and R.
+
+## Local evidence
+
+- Raw files are under `~/ntt-results/instruments-649f55b-cei1Re9o/captures/<run>-<tool>-<backend>-<shape>/`.
+- Every run has `command.json` and logs, and profiled runs also have a recording.
+- Full Samply runs include `main.svg` and `rayon.svg`.
+- For D/R at 1 kHz, `rayon-compact.svg` hides frames narrower than 0.05%.
+- The figure uses the complete call with the smallest summed relative deviation from the submission, post-submission and compute medians.
+- The `tools/` directory beside `captures/` contains the stack filters, trace parsers and plotting code.
+
+| Check | Files under `~/ntt-results/instruments-649f55b-cei1Re9o/analysis/` |
+| --- | --- |
+| Commands, conditions and run medians | `provenance.csv`, `boundaries.csv`, `conditions.csv`, `diagnostic-only.csv` |
+| CPU windows, stacks and self samples | `windows.csv`, `threads.csv`, `cpu-counts.csv`, `self.csv` |
+| GPU intervals, states and blocking | `metal.csv`, `states.csv`, `blocked-summary.csv`, `wait.csv` |
+| Shader coverage, medians and figure | `raw-coverage.csv`, `raw-shader-stats.csv`, `timeline.json` |
 
 <details>
-<summary>Build and capture commands</summary>
+<summary>Reproduce the captures</summary>
 
-- 29 December 2026, Mac16,8, M4 Pro, 10 performance and 4 efficiency cores, 20 GPU cores, 24 GiB.
-- macOS 27.3.1 (26C91), AC power, power mode 0, 4K at 120 Hz.
-- Rust and Cargo 1.93.0, Rayon Core 1.13.0, Samply 0.13.1, Apple Command Line Tools 27.3.
-- Same NTT benchmark as baseline `6c2e028`, thin LTO, one codegen unit, [full debug information](https://github.com/mstange/samply#turn-on-debug-info-for-full-stacks).
-- One process per case, 3 s recovery, 3 s minimum warm-up, 5 s measurement target, 30 samples.
+- Start from the repository root with the local Rust cache and Instruments settings in `$lab/env`.
+- We checked power and thermal pressure before and after each run.
+- We sampled `ps` and `ioreg` every two seconds starting at least four seconds before launch.
+- Use `args=(--profile-time 1)` for smoke tests and a fresh output directory for each repeat.
+- Enable Record Waiting Threads in Metal System Trace and save a second template with Shader Timeline enabled.
+- Use the default GPU performance state and no counter set, with Thread Activity added by the detailed command.
+- Repeat in fresh directories for `shape=16384x4` and at `--rate 250` for the CPU check.
+- For an unprofiled control, run `"$bin" --bench --exact "$cpu" "${args[@]}"` or substitute `"$gpu"`.
 
-Run from the repository root with Rust and Samply on `PATH`.
-Set `width=4` for the second shape.
-
-```sh
-rev=649f55b857b476e01b9e3e59cff7152bc25b85a1
+```bash
+lab=~/ntt-results/instruments-649f55b-cei1Re9o
 out=$(mktemp -d)
+pmset -g batt
+pmset -g therm
+xcrun xctrace list templates | grep -E '^CPU Counters$|^Metal System Trace$'
+rust_dir="$HOME/Documents/zero_knowledge_proof/Zero-Knowledge-Proof-Acceleration/profiling/rust"
+export CARGO_HOME="$rust_dir/cargo" RUSTUP_HOME="$rust_dir/rustup" PATH="$rust_dir/cargo/bin:$HOME/.cargo/bin:$PATH"
+samply --version
+rev=649f55b857b476e01b9e3e59cff7152bc25b85a1
 git archive "$rev" whir-p3-metal results/ntt-m4-pro/Cargo.lock | tar -xf - -C "$out"
 cd "$out/whir-p3-metal"
 cp ../results/ntt-m4-pro/Cargo.lock .
-export CARGO_HOME="$out/cargo" CARGO_TARGET_DIR="$out/target"
-export CARGO_PROFILE_BENCH_DEBUG=2 RUSTFLAGS=-Ctarget-cpu=native
-export RAYON_NUM_THREADS=14 MallocNanoZone=0
-cargo bench --locked --features gpu-metal,cli --bench ntt --no-run
-bench=$(find "$CARGO_TARGET_DIR/release/deps" -type f -name 'ntt-*' -perm +111)
-dsymutil "$bench"
-width=16
-for backend in cpu metal
-do
-  export CRITERION_HOME="$out/$backend-$width"
-  sleep 3
-  samply record --save-only --unstable-presymbolicate --rate 1000 \
-    -o "$out/$backend-$width.json.gz" -- "$bench" --bench --exact \
-    "ntt/$backend/16384x$width" --sample-size 30 --noplot
-done
+export CARGO_TARGET_DIR="$out/target" CARGO_PROFILE_BENCH_DEBUG=2 RUSTFLAGS=-Ctarget-cpu=native
+export RAYON_NUM_THREADS=14 MallocNanoZone=0 CRITERION_HOME="$out/criterion"
+unset WHIR_GPU_MAX_LOG_N WHIR_GPU_MAX_TOTAL_BYTES CARGO_ENCODED_RUSTFLAGS CRITERION_DEBUG RAYON_RS_NUM_CPUS
+cargo +1.93.0 bench --locked --offline --features gpu-metal,cli --bench ntt --bench merkle_commit --no-run
+bin=$(find "$CARGO_TARGET_DIR/release/deps" -type f -name "ntt-*" -perm +111)
+dsymutil "$bin"
+shape=16384x16
+args=(--sample-size 30 --warm-up-time 3 --measurement-time 5 --noplot)
+cpu="ntt/cpu/$shape"
+gpu="ntt/metal/$shape"
+samply record --save-only --unstable-presymbolicate --rate 1000 -o "$out/cpu.json.gz" -- \
+  "$bin" --bench --exact "$cpu" "${args[@]}"
+trace() {
+  local label=$1 template=$2 case_id=$3
+  shift 3
+  xcrun xctrace record --template "$template" "$@" --time-limit 60s --target-stdout - \
+    --env RAYON_NUM_THREADS=14 --env MallocNanoZone=0 --env CRITERION_HOME="$out/$label" \
+    --output "$out/$label.trace" --launch -- "$bin" --bench --exact "$case_id" "${args[@]}"
+}
+trace gpu "Metal System Trace" "$gpu" --recording-options "$lab/env/metal.json"
+trace detail "$lab/env/Metal-Shader-Samples.tracetemplate" "$gpu" --instrument "Thread Activity"
 ```
-
-[`xctrace` requires full Xcode](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools).
-This command failed before launch (`validation/xctrace.log`).
-
-```sh
-xcrun xctrace record --template 'Metal System Trace' --output "$out/ntt.trace" \
-  --launch -- "$bench" --bench --exact ntt/metal/16384x16 --sample-size 30 --noplot
-```
-
-</details>
-
-<details>
-<summary>Local evidence and validation</summary>
-
-The timing breakdowns and figure require the local archive.
-Rerun all 36 processes from the repository root on this Mac (Python 3.14.2, NumPy 2.4.4, Matplotlib 3.10.8).
-
-```sh
-data="$HOME/ntt-results/profile-649f55b-YUWBQfCG"
-bash "$data/tools/repeat.sh" "$PWD"
-```
-
-- `captures/<run>-<width>-<backend>-<mode>/` contains `command.json`, profiles and logs.
-- `env/versions.txt` lists tool versions and executable hashes.
-- See `analysis/` for A–D (`cpu-shares.csv`), E–H (`phase-stats.csv`) and P–S (`probe-stats.csv`).
-- Redraw the figure with `python3 "$data/tools/figure.py"`.
-
-### Sample selection
-
-- `tools/frames.py` resolved inline frames with `atos -i` and a matching dSYM.
-  `dsymutil` reported a missing temporary `alloca.o` (`env/dsym.log`).
-  `tools/flames.py` rendered `main.svg` and `rayon.svg` with [FlameGraph](https://github.com/brendangregg/FlameGraph).
-- We counted each stack with a positive [thread CPU delta](https://github.com/mstange/samply/blob/samply-v0.13.1/samply/src/mac/thread_profiler.rs#L125-L185) once, trimming 50 ms from each end of Criterion collection.
-  In `A-16-cpu-1000` (6.341–11.154 s), 4,617 of 4,812 main stacks included the transform, 186 the clone and 5 the output drop (`cpu-counts.csv`).
-- In `tools/`, `phase_probe.py` and `metal_probe.py` added `CLOCK_UPTIME_RAW` timestamps to private source copies.
-  `intervals.py` kept the last `sum(iters)` calls from `phases.bin` and `intervals.bin`, excluding warm-up and the Metal precheck.
-  Each window matched `events.jsonl` within 5 ms.
-
-### Checks and limitations
-
-- CPU medians at 16 columns (`environment.csv`) varied with sampling rate and run order.
-  - A/B, 1,000 Hz on both backends, 336–363 µs.
-  - C/D, 250 Hz on CPU, 298–301 µs.
-  - U/V, no sampling, 275–288 µs.
-- In Q, GPU medians and the distribution of active time across power states changed together (`device-seconds.csv`).
-  - 0.74–1.77 s into collection, 72.1 µs, 100% in P15.
-  - 3.85–4.89 s, 310.6 µs, 97.8% in P1.
-- All 345 thermal readings were nominal (peak PMU 72.83 °C).
-  Background processes remained active and CPU throttle data were unavailable.
-- We retained F (4 columns) and P (16 columns) despite median latency drops of 38.3% and 58.5% between the first and last ten Criterion samples.
-- A four-case rebuild (`~/ntt-results/repeat-649f55b-qP5iFQvy/`) reproduced the 16-column bit-reversal share (37.35%) and GPU median (72.5 µs).
-  The median host wait was 186.4 µs, above all four primary medians.
 
 </details>
